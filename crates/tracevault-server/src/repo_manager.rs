@@ -104,7 +104,11 @@ impl RepoManager {
                 .map_err(|e| e.to_string())?;
             Ok(())
         } else {
-            std::fs::remove_dir_all(&path).ok();
+            // Do NOT remove_dir_all here. Clone failures include benign cases
+            // like "destination path already exists" (we were racing an earlier
+            // successful clone); destroying the existing bare repo on such a
+            // failure would orphan every subsequent commit-push detection.
+            // Leave the on-disk state alone and only flag the DB row.
             sqlx::query("UPDATE repos SET clone_status = 'error' WHERE id = $1")
                 .bind(repo_id)
                 .execute(pool)

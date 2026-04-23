@@ -35,16 +35,27 @@ pub async fn register_repo(
     )
     .await?;
 
-    // Trigger background clone if github_url is provided
+    // Trigger background clone only on first registration. Re-registering
+    // (e.g. from the `tracevault sync` CLI in a pre-push hook) must not
+    // re-clone a repo that is already cloned — doing so would race against an
+    // existing bare repo and previously destroyed it on failure.
     if let Some(url) = &req.github_url {
-        let pool = state.pool.clone();
-        let repo_mgr = state.repo_manager.clone();
-        let url = url.clone();
-        tokio::spawn(async move {
-            if let Err(e) = repo_mgr.clone_repo(&pool, repo_id, &url, None).await {
-                tracing::error!("Failed to clone repo {repo_id}: {e}");
-            }
-        });
+        let existing_status: Option<String> =
+            sqlx::query_scalar("SELECT clone_status FROM repos WHERE id = $1")
+                .bind(repo_id)
+                .fetch_optional(&state.pool)
+                .await?;
+        let needs_clone = matches!(existing_status.as_deref(), Some("pending") | None);
+        if needs_clone {
+            let pool = state.pool.clone();
+            let repo_mgr = state.repo_manager.clone();
+            let url = url.clone();
+            tokio::spawn(async move {
+                if let Err(e) = repo_mgr.clone_repo(&pool, repo_id, &url, None).await {
+                    tracing::error!("Failed to clone repo {repo_id}: {e}");
+                }
+            });
+        }
     }
 
     Ok((StatusCode::CREATED, Json(RegisterRepoResponse { repo_id })))
