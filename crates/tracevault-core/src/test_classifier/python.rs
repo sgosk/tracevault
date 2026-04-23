@@ -297,7 +297,7 @@ fn build_code_mask(lines: &[&str]) -> Vec<bool> {
         }
 
         // Look for the first occurrence of triple-quote.
-        let mut rest = raw.as_ref();
+        let mut rest: &str = raw;
         let mut has_code_before = false;
         while let Some(pos) = rest.find("\"\"\"").or_else(|| rest.find("'''")) {
             let quote = if rest[pos..].starts_with("\"\"\"") {
