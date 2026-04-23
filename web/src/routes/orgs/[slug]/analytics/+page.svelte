@@ -8,6 +8,7 @@
 	import Chart from '$lib/components/chart.svelte';
 	import LoadingState from '$lib/components/LoadingState.svelte';
 	import ErrorState from '$lib/components/ErrorState.svelte';
+	import TestContributionsWidget from '$lib/components/TestContributionsWidget.svelte';
 	import GitCommitHorizontalIcon from '@lucide/svelte/icons/git-commit-horizontal';
 	import MonitorPlayIcon from '@lucide/svelte/icons/monitor-play';
 	import CoinsIcon from '@lucide/svelte/icons/coins';
@@ -332,6 +333,8 @@
 					<p class="text-muted-foreground text-sm">No data</p>
 				{/if}
 			</div>
+
+			<TestContributionsWidget />
 
 			<div class="border-border rounded-lg border p-3">
 				<h4 class="mb-2 text-sm font-semibold">Recent Commits</h4>

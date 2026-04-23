@@ -369,6 +369,10 @@ async fn main() {
             get(api::compliance::verify_trace),
         )
         .route(
+            "/api/v1/orgs/{slug}/traces/commits/{id}/test-cases",
+            get(api::test_cases::get_commit_test_cases),
+        )
+        .route(
             "/api/v1/orgs/{slug}/traces/timeline",
             get(api::traces_ui::get_timeline),
         )
@@ -507,6 +511,10 @@ async fn main() {
         .route(
             "/api/v1/orgs/{slug}/analytics/sessions/{id}/detail",
             get(api::session_detail::get_session_detail),
+        )
+        .route(
+            "/api/v1/orgs/{slug}/analytics/test-cases",
+            get(api::test_cases::get_analytics_test_cases),
         )
         .route(
             "/api/v1/orgs/{slug}/analytics/cost",

@@ -14,4 +14,5 @@ pub mod pricing;
 pub mod repos;
 pub mod sealing;
 pub mod sessions;
+pub mod test_cases;
 pub mod users;

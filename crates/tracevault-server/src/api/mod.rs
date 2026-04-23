@@ -18,4 +18,5 @@ pub mod repos;
 pub mod session_detail;
 pub mod sso;
 pub mod stream;
+pub mod test_cases;
 pub mod traces_ui;

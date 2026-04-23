@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::error::AppError;
 use crate::repo::commits::{CommitRepo, UpsertCommit};
 use crate::service::attribution::AttributionService;
+use crate::service::test_cases::TestCaseService;
 use crate::{extractors::OrgAuth, AppState};
 
 /// POST /api/v1/orgs/{slug}/repos/{repo_id}/commits
@@ -46,6 +47,21 @@ pub async fn handle_commit_push(
 
         // Compute and store attribution summary from commit_attributions
         AttributionService::compute_summary(&state.pool, commit_db_id, diff_data).await?;
+
+        // Detect Python test cases touched by this commit. Best-effort: this
+        // never fails the ingest — a warning is logged on internal errors.
+        if let Err(e) = TestCaseService::detect_for_commit(
+            &state.pool,
+            &state.repo_manager,
+            commit_db_id,
+            repo_id,
+            &req.commit_sha,
+            diff_data,
+        )
+        .await
+        {
+            tracing::warn!("test case detection for {} failed: {e}", req.commit_sha);
+        }
 
         count
     } else {

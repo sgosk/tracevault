@@ -6,3 +6,4 @@ pub mod chat_indexing;
 pub mod chat_summarization;
 pub mod sealing;
 pub mod stream;
+pub mod test_cases;
