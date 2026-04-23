@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Wrapper that runs the tracevault CLI binary inside docker.
+# Expects the linux/amd64 binary at <repo>/tracevault-bin (built by setup.sh).
+set -euo pipefail
+
+# Resolve this script's real path (may be reached via symlink from ~/.local/bin).
+SELF="${BASH_SOURCE[0]}"
+while [[ -L "$SELF" ]]; do
+  TARGET="$(readlink "$SELF")"
+  if [[ "$TARGET" != /* ]]; then
+    TARGET="$(cd "$(dirname "$SELF")" && pwd -P)/$TARGET"
+  fi
+  SELF="$TARGET"
+done
+SCRIPT_DIR="$(cd "$(dirname "$SELF")" && pwd -P)"
+BIN="$(cd "$SCRIPT_DIR/.." && pwd -P)/tracevault-bin"
+IMAGE="tracevault-server"
+
+if [[ ! -x "$BIN" ]]; then
+  echo "tracevault: binary not found at $BIN — run scripts/build-cli.sh first" >&2
+  exit 127
+fi
+
+DOCKER_FLAGS=(--rm -i)
+if [[ -t 0 && -t 1 ]]; then
+  DOCKER_FLAGS+=(-t)
+fi
+
+CWD="$(pwd -P)"
+
+exec docker run "${DOCKER_FLAGS[@]}" \
+  -v "$BIN:/usr/local/bin/tracevault:ro" \
+  -v "$CWD:$CWD" \
+  -v "$HOME/.config/tracevault:/root/.config/tracevault" \
+  -w "$CWD" \
+  --entrypoint tracevault \
+  "$IMAGE" \
+  "$@"

@@ -14,3 +14,4 @@ docs/general/
 PROJECT_DESCRIPTION.md
 .tracevault/
 .fastembed_cache/
+/tracevault-bin
