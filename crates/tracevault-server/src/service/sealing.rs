@@ -61,7 +61,10 @@ impl SealingService {
                 }
             };
 
-        // 6. Compute record hash
+        // 6. Compute record hash. We load test cases back from the DB so the
+        //    canonical JSON is reproducible from persistent state alone.
+        let test_cases_canonical =
+            crate::repo::test_cases::TestCaseRepo::canonical_files(pool, commit_id).await?;
         let record_hash = compute_commit_record_hash(
             &commit_sha,
             branch.as_deref(),
@@ -70,6 +73,7 @@ impl SealingService {
             &diff_data,
             committed_at.as_ref(),
             &attribution,
+            &test_cases_canonical,
         );
 
         // 7. Sign
@@ -260,6 +264,10 @@ async fn seal_session_snapshot(
 }
 
 /// Compute SHA-256 hex digest of the canonical JSON for a commit record.
+///
+/// When `test_cases` is empty the `test_cases` key is omitted entirely, so
+/// commits that touched no `.py` file serialize identically to the pre-feature
+/// baseline.
 fn compute_commit_record_hash(
     commit_sha: &str,
     branch: Option<&str>,
@@ -268,20 +276,64 @@ fn compute_commit_record_hash(
     diff_data: &Option<serde_json::Value>,
     committed_at: Option<&chrono::DateTime<chrono::Utc>>,
     attribution: &Option<serde_json::Value>,
+    test_cases: &[crate::repo::test_cases::CanonicalFile],
 ) -> String {
-    let canonical = serde_json::json!({
-        "commit_sha": commit_sha,
-        "branch": branch,
-        "author": author,
-        "message": message,
-        "diff_data": diff_data,
-        "committed_at": committed_at.map(|t| t.to_rfc3339()),
-        "attribution": attribution,
-    });
+    let mut canonical = serde_json::Map::new();
+    canonical.insert("commit_sha".into(), serde_json::json!(commit_sha));
+    canonical.insert("branch".into(), serde_json::json!(branch));
+    canonical.insert("author".into(), serde_json::json!(author));
+    canonical.insert("message".into(), serde_json::json!(message));
+    canonical.insert("diff_data".into(), serde_json::json!(diff_data));
+    canonical.insert(
+        "committed_at".into(),
+        serde_json::json!(committed_at.map(|t| t.to_rfc3339())),
+    );
+    canonical.insert("attribution".into(), serde_json::json!(attribution));
+
+    if !test_cases.is_empty() {
+        canonical.insert(
+            "test_cases".into(),
+            build_test_cases_canonical(test_cases),
+        );
+    }
+
+    let value = serde_json::Value::Object(canonical);
 
     let mut hasher = Sha256::new();
-    hasher.update(canonical.to_string().as_bytes());
+    hasher.update(value.to_string().as_bytes());
     hex::encode(hasher.finalize())
+}
+
+fn build_test_cases_canonical(
+    files: &[crate::repo::test_cases::CanonicalFile],
+) -> serde_json::Value {
+    let file_entries: Vec<serde_json::Value> = files
+        .iter()
+        .map(|f| {
+            let cases: Vec<serde_json::Value> = f
+                .cases
+                .iter()
+                .map(|c| {
+                    serde_json::json!({
+                        "suite": c.suite,
+                        "name": c.name,
+                        "change_type": c.change_type,
+                        "body_hash": c.body_hash,
+                        "lines": [c.start_line, c.end_line],
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "path": f.path,
+                "cases": cases,
+            })
+        })
+        .collect();
+
+    serde_json::json!({
+        "engine_version": tracevault_core::test_classifier::ENGINE_VERSION,
+        "files": file_entries,
+    })
 }
 
 /// Compute SHA-256 hex digest of the canonical JSON for a session record.
@@ -379,6 +431,7 @@ mod tests {
             &None,
             None,
             &None,
+            &[],
         );
         let h2 = compute_commit_record_hash(
             "abc123",
@@ -388,6 +441,7 @@ mod tests {
             &None,
             None,
             &None,
+            &[],
         );
         assert_eq!(h1, h2);
         assert_eq!(h1.len(), 64);
@@ -403,6 +457,7 @@ mod tests {
             &None,
             None,
             &None,
+            &[],
         );
         let h2 = compute_commit_record_hash(
             "abc123",
@@ -412,7 +467,45 @@ mod tests {
             &None,
             None,
             &None,
+            &[],
         );
         assert_ne!(h1, h2);
+    }
+
+    #[test]
+    fn commit_record_hash_changes_when_test_cases_added() {
+        use crate::repo::test_cases::{CanonicalCase, CanonicalFile};
+        let no_cases = compute_commit_record_hash(
+            "abc123",
+            Some("main"),
+            Some("alice"),
+            Some("msg"),
+            &None,
+            None,
+            &None,
+            &[],
+        );
+        let with_cases = compute_commit_record_hash(
+            "abc123",
+            Some("main"),
+            Some("alice"),
+            Some("msg"),
+            &None,
+            None,
+            &None,
+            &[CanonicalFile {
+                path: "tests/test_x.py".into(),
+                cases: vec![CanonicalCase {
+                    suite: None,
+                    name: "test_a".into(),
+                    change_type: "A".into(),
+                    body_hash: "deadbeef".into(),
+                    start_line: 1,
+                    end_line: 3,
+                    ai_attributed: false,
+                }],
+            }],
+        );
+        assert_ne!(no_cases, with_cases);
     }
 }

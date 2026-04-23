@@ -14,6 +14,7 @@
 	const slug = $derived($page.params.slug);
 	const filePath = $derived($page.params.path ?? '');
 	const refFromUrl = $derived($page.url.searchParams.get('ref'));
+	const lineFromUrl = $derived($page.url.searchParams.get('line'));
 
 	let branches = $state<BranchInfo[]>([]);
 	let treeEntries = $state<TreeEntry[]>([]);
@@ -42,7 +43,7 @@
 		treeEntries = [];
 		isDirectory = true;
 		story = null;
-		selectedLine = null;
+		selectedLine = lineFromUrl ? Number(lineFromUrl) || null : null;
 
 		try {
 			if (branches.length === 0) {

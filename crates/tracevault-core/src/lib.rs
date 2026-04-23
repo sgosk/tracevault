@@ -10,5 +10,6 @@ pub mod redact;
 pub mod session;
 pub mod software;
 pub mod streaming;
+pub mod test_classifier;
 pub mod token_usage;
 pub mod trace;

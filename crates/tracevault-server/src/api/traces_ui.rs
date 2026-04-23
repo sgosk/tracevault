@@ -156,6 +156,7 @@ pub struct CommitListItem {
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct CommitDetail {
     pub id: Uuid,
+    pub repo_id: Uuid,
     pub commit_sha: String,
     pub branch: Option<String>,
     pub author: String,
@@ -547,7 +548,7 @@ pub async fn get_commit(
     Path((_slug, commit_id)): Path<(String, Uuid)>,
 ) -> Result<Json<CommitDetailResponse>, AppError> {
     let commit = sqlx::query_as::<_, CommitDetail>(
-        "SELECT c.id, c.commit_sha, c.branch, c.author, c.message, c.committed_at
+        "SELECT c.id, c.repo_id, c.commit_sha, c.branch, c.author, c.message, c.committed_at
          FROM commits c
          JOIN repos r ON c.repo_id = r.id
          WHERE c.id = $1 AND r.org_id = $2",

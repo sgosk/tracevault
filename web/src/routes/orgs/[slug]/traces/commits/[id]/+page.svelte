@@ -2,6 +2,7 @@
 	import { page } from '$app/stores';
 	import { api } from '$lib/api';
 	import { formatDateTime } from '$lib/utils/date';
+	import TestChangesCard from '$lib/components/TestChangesCard.svelte';
 
 	interface SessionAttribution {
 		session_id: string;
@@ -19,6 +20,7 @@
 	interface CommitDetail {
 		commit: {
 			id: string;
+			repo_id: string;
 			commit_sha: string;
 			branch: string | null;
 			author: string;
@@ -116,6 +118,14 @@
 				<span>{formatDateTime(data.commit.committed_at)}</span>
 			</div>
 		</div>
+
+		<!-- Test changes (Python test cases touched by this commit) -->
+		<TestChangesCard
+			{slug}
+			commitId={data.commit.id}
+			commitSha={data.commit.commit_sha}
+			repoId={data.commit.repo_id}
+		/>
 
 		<!-- Diff data / file list -->
 		<div class="border-border rounded-lg border">
