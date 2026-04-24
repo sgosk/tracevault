@@ -7,3 +7,4 @@ pub mod chat_summarization;
 pub mod sealing;
 pub mod stream;
 pub mod test_cases;
+pub mod test_classifier;

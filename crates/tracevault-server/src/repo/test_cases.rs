@@ -19,6 +19,11 @@ pub struct TestCaseRow {
     pub body_hash: String,
     pub change_type: String,
     pub ai_attributed: bool,
+    pub test_class: Option<String>,
+    pub classification_reasoning: Option<String>,
+    pub classification_model: Option<String>,
+    pub classification_prompt_version: Option<String>,
+    pub classification_status: Option<String>,
 }
 
 pub struct InsertTestCase {
@@ -84,6 +89,7 @@ impl TestCaseRepo {
         pool: &PgPool,
         commit_id: Uuid,
     ) -> Result<Vec<TestCaseRow>, AppError> {
+        #[allow(clippy::type_complexity)]
         let rows = sqlx::query_as::<
             _,
             (
@@ -95,10 +101,17 @@ impl TestCaseRepo {
                 String,
                 String,
                 bool,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
             ),
         >(
             "SELECT file_path, suite_name, case_name, start_line, end_line,
-                    body_hash, change_type, ai_attributed
+                    body_hash, change_type, ai_attributed,
+                    test_class, classification_reasoning, classification_model,
+                    classification_prompt_version, classification_status
              FROM commit_test_cases
              WHERE commit_id = $1
              ORDER BY file_path ASC,
@@ -122,6 +135,11 @@ impl TestCaseRepo {
                     body_hash,
                     change_type,
                     ai_attributed,
+                    test_class,
+                    classification_reasoning,
+                    classification_model,
+                    classification_prompt_version,
+                    classification_status,
                 )| TestCaseRow {
                     file_path,
                     suite_name,
@@ -131,6 +149,11 @@ impl TestCaseRepo {
                     body_hash,
                     change_type,
                     ai_attributed,
+                    test_class,
+                    classification_reasoning,
+                    classification_model,
+                    classification_prompt_version,
+                    classification_status,
                 },
             )
             .collect())

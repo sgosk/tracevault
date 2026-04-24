@@ -50,7 +50,7 @@ pub async fn handle_commit_push(
 
         // Detect Python test cases touched by this commit. Best-effort: this
         // never fails the ingest — a warning is logged on internal errors.
-        if let Err(e) = TestCaseService::detect_for_commit(
+        let detected = match TestCaseService::detect_for_commit(
             &state.pool,
             &state.repo_manager,
             commit_db_id,
@@ -60,7 +60,33 @@ pub async fn handle_commit_push(
         )
         .await
         {
-            tracing::warn!("test case detection for {} failed: {e}", req.commit_sha);
+            Ok(n) => n,
+            Err(e) => {
+                tracing::warn!("test case detection for {} failed: {e}", req.commit_sha);
+                0
+            }
+        };
+
+        // C-lite: spawn LLM classification as fire-and-forget after seal goes
+        // out. Classification is DB-only side-data, not part of the sealed
+        // canonical JSON.
+        if detected > 0 {
+            if let Some(llm) = state.classifier_llm.clone() {
+                let pool = state.pool.clone();
+                let repo_manager = state.repo_manager.clone();
+                let commit_sha = req.commit_sha.clone();
+                tokio::spawn(async move {
+                    crate::service::test_classifier::TestClassifier::classify_commit(
+                        pool,
+                        repo_manager,
+                        llm,
+                        commit_db_id,
+                        repo_id,
+                        commit_sha,
+                    )
+                    .await;
+                });
+            }
         }
 
         count

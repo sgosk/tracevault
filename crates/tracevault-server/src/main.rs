@@ -152,6 +152,23 @@ async fn main() {
         });
     }
 
+    let classifier_llm: Option<
+        std::sync::Arc<tracevault_server::service::test_classifier::ClassifierClient>,
+    > = match std::env::var("OPENAI_API_KEY") {
+        Ok(k) if !k.is_empty() => {
+            let model = std::env::var("TRACEVAULT_CLASSIFIER_MODEL")
+                .unwrap_or_else(|_| "gpt-5-mini".to_string());
+            tracing::info!("Test classifier enabled: model={model}");
+            Some(std::sync::Arc::new(
+                tracevault_server::service::test_classifier::ClassifierClient::new(k, model),
+            ))
+        }
+        _ => {
+            tracing::info!("Test classifier disabled: OPENAI_API_KEY not set");
+            None
+        }
+    };
+
     let embedding_service: Option<
         std::sync::Arc<tracevault_server::service::chat_embeddings::EmbeddingService>,
     > = if extensions.features.chat_search {
@@ -517,6 +534,10 @@ async fn main() {
             get(api::test_cases::get_analytics_test_cases),
         )
         .route(
+            "/api/v1/orgs/{slug}/admin/classify-backlog",
+            post(api::test_cases::post_classify_backlog),
+        )
+        .route(
             "/api/v1/orgs/{slug}/analytics/cost",
             get(api::analytics::get_cost),
         )
@@ -584,6 +605,7 @@ async fn main() {
             cors_origin: cfg.cors_origin.clone(),
             invite_expiry_minutes: cfg.invite_expiry_minutes,
             embedding_service,
+            classifier_llm,
         });
 
     let listener = tokio::net::TcpListener::bind(&bind_addr).await.unwrap();

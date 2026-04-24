@@ -40,6 +40,15 @@ pub struct CommitTestCase {
     pub start_line: i32,
     pub end_line: i32,
     pub ai_attributed: bool,
+    pub class: Option<String>,
+    pub reasoning: Option<String>,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ClassifierInfo {
+    pub model: String,
+    pub prompt_version: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -47,6 +56,8 @@ pub struct CommitTestCaseResponse {
     pub summary: CommitTestCaseSummary,
     pub cases: Vec<CommitTestCase>,
     pub engine_version: &'static str,
+    pub classifier: Option<ClassifierInfo>,
+    pub classification_pending: bool,
 }
 
 pub async fn get_commit_test_cases(
@@ -85,6 +96,8 @@ pub async fn get_commit_test_cases(
     };
 
     let mut cases: Vec<CommitTestCase> = Vec::with_capacity(rows.len());
+    let mut classifier: Option<ClassifierInfo> = None;
+    let mut classification_pending = false;
     for row in rows {
         let ct = row.change_type.as_str();
         match ct {
@@ -109,6 +122,23 @@ pub async fn get_commit_test_cases(
             _ => {}
         }
 
+        if classifier.is_none() {
+            if let (Some(m), Some(v)) = (
+                row.classification_model.as_ref(),
+                row.classification_prompt_version.as_ref(),
+            ) {
+                classifier = Some(ClassifierInfo {
+                    model: m.clone(),
+                    prompt_version: v.clone(),
+                });
+            }
+        }
+        if matches!(row.classification_status.as_deref(), Some("pending") | None)
+            && matches!(ct, "A" | "M")
+        {
+            classification_pending = true;
+        }
+
         cases.push(CommitTestCase {
             file_path: row.file_path,
             suite: row.suite_name,
@@ -117,6 +147,9 @@ pub async fn get_commit_test_cases(
             start_line: row.start_line,
             end_line: row.end_line,
             ai_attributed: row.ai_attributed,
+            class: row.test_class,
+            reasoning: row.classification_reasoning,
+            status: row.classification_status,
         });
     }
 
@@ -133,6 +166,8 @@ pub async fn get_commit_test_cases(
         summary,
         cases,
         engine_version: tracevault_core::test_classifier::ENGINE_VERSION,
+        classifier,
+        classification_pending,
     }))
 }
 
@@ -469,5 +504,65 @@ pub async fn get_analytics_test_cases(
         by_repo,
         by_author,
         top_files,
+    }))
+}
+
+// ── Admin: POST /api/v1/orgs/{slug}/admin/classify-backlog ───────────
+
+#[derive(Debug, Serialize)]
+pub struct BacklogResponse {
+    pub commits_queued: usize,
+    pub classifier_enabled: bool,
+}
+
+/// Kicks off LLM classification for every still-pending test case in the
+/// caller's org. Runs in the background via `tokio::spawn`; the response is
+/// returned immediately with the number of commits that were queued.
+pub async fn post_classify_backlog(
+    State(state): State<AppState>,
+    auth: OrgAuth,
+    Path(_slug): Path<String>,
+) -> Result<Json<BacklogResponse>, AppError> {
+    let Some(llm) = state.classifier_llm.clone() else {
+        return Ok(Json(BacklogResponse {
+            commits_queued: 0,
+            classifier_enabled: false,
+        }));
+    };
+
+    // Count how many distinct commits still need classification.
+    let pending_commits: i64 = sqlx::query_scalar(
+        "SELECT COUNT(DISTINCT c.id)
+         FROM commits c
+         JOIN repos r ON r.id = c.repo_id
+         JOIN commit_test_cases ctc ON ctc.commit_id = c.id
+         WHERE r.org_id = $1
+           AND ctc.classification_status = 'pending'
+           AND ctc.change_type IN ('A','M')",
+    )
+    .bind(auth.org_id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    let pool = state.pool.clone();
+    let repo_manager = state.repo_manager.clone();
+    let org_id = auth.org_id;
+    tokio::spawn(async move {
+        match crate::service::test_classifier::TestClassifier::classify_backlog_for_org(
+            pool,
+            repo_manager,
+            llm,
+            org_id,
+        )
+        .await
+        {
+            Ok(n) => tracing::info!("Classify-backlog finished for org {org_id}: {n} commits"),
+            Err(e) => tracing::warn!("Classify-backlog for org {org_id} failed: {e}"),
+        }
+    });
+
+    Ok(Json(BacklogResponse {
+        commits_queued: pending_commits.max(0) as usize,
+        classifier_enabled: true,
     }))
 }
