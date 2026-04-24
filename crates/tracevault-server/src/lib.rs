@@ -47,4 +47,5 @@ pub struct AppState {
     pub invite_expiry_minutes: u64,
     pub embedding_service:
         Option<std::sync::Arc<crate::service::chat_embeddings::EmbeddingService>>,
+    pub classifier_llm: Option<std::sync::Arc<dyn crate::llm::StoryLlm>>,
 }

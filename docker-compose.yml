@@ -29,6 +29,11 @@ services:
       # Required: AES-256 encryption key for per-org signing keys, deploy keys, etc.
       # Generate with: openssl rand -base64 32
       TRACEVAULT_ENCRYPTION_KEY: ${TRACEVAULT_ENCRYPTION_KEY:?Set TRACEVAULT_ENCRYPTION_KEY env var (openssl rand -base64 32)}
+      # Optional: enables LLM-based test classification (unit/integration/e2e/other)
+      # for test cases touched by each commit. Unset → feature disabled, chips
+      # stay as "unknown". Default model: gpt-5-mini (override with TRACEVAULT_CLASSIFIER_MODEL).
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      TRACEVAULT_CLASSIFIER_MODEL: ${TRACEVAULT_CLASSIFIER_MODEL:-gpt-5-mini}
     ports:
       - "3000:3000"
 
