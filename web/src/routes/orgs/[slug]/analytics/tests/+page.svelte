@@ -61,18 +61,18 @@
 		() => `/api/v1/orgs/${slug}/analytics/test-cases` + (search ? '?' + search : '')
 	);
 
-	const totalAll = $derived(() => {
-		const d = resp.data;
-		if (!d) return 0;
-		return d.totals.added + d.totals.modified + d.totals.deleted;
-	});
-	const aiTotalAll = $derived(() => {
-		const d = resp.data;
-		if (!d) return 0;
-		return d.ai_totals.added + d.ai_totals.modified + d.ai_totals.deleted;
-	});
-	const humanTotalAll = $derived(() => totalAll() - aiTotalAll());
-	const aiPct = $derived(() => (totalAll() > 0 ? Math.round((aiTotalAll() / totalAll()) * 100) : 0));
+	const totalAll = $derived(
+		resp.data
+			? resp.data.totals.added + resp.data.totals.modified + resp.data.totals.deleted
+			: 0
+	);
+	const aiTotalAll = $derived(
+		resp.data
+			? resp.data.ai_totals.added + resp.data.ai_totals.modified + resp.data.ai_totals.deleted
+			: 0
+	);
+	const humanTotalAll = $derived(totalAll - aiTotalAll);
+	const aiPct = $derived(totalAll > 0 ? Math.round((aiTotalAll / totalAll) * 100) : 0);
 
 	function topContributor(d: TestAnalyticsResponse): { author: string; total: number; ai: number } | null {
 		if (!d.by_author.length) return null;
@@ -89,17 +89,18 @@
 	}
 
 	function cumulativeChartData(d: TestAnalyticsResponse) {
+		// Net test cases in existence: added creates one, deleted removes one, modified
+		// is a touch on an existing case and doesn't change the count.
 		let aiAcc = 0;
 		let humanAcc = 0;
 		const labels: string[] = [];
 		const aiSeries: number[] = [];
 		const humanSeries: number[] = [];
 		for (const w of d.time_series) {
-			aiAcc += w.ai_added + w.ai_modified - w.ai_deleted;
+			aiAcc += w.ai_added - w.ai_deleted;
 			const humanA = w.added - w.ai_added;
-			const humanM = w.modified - w.ai_modified;
 			const humanD = w.deleted - w.ai_deleted;
-			humanAcc += humanA + humanM - humanD;
+			humanAcc += humanA - humanD;
 			labels.push(w.week_start);
 			aiSeries.push(Math.max(aiAcc, 0));
 			humanSeries.push(Math.max(humanAcc, 0));
@@ -291,18 +292,18 @@
 			<div class="grid grid-cols-2 gap-px sm:grid-cols-4">
 				<div class="bg-background p-3 text-center">
 					<div class="text-muted-foreground text-[11px] uppercase tracking-wide">Total changes<HelpTip text="Total test case additions, modifications, and deletions in range." /></div>
-					<div class="mt-1 text-lg font-semibold">{fmtNum(totalAll())}</div>
+					<div class="mt-1 text-lg font-semibold">{fmtNum(totalAll)}</div>
 				</div>
 				<div class="bg-background p-3 text-center">
 					<div class="text-muted-foreground text-[11px] uppercase tracking-wide">AI-written<HelpTip text="Test cases attributed to AI assistance (confidence > 0.5)." /></div>
 					<div class="mt-1 text-lg font-semibold" style="color: {AI_COLOR}">
-						{fmtNum(aiTotalAll())} <span class="text-sm">· {aiPct()}%</span>
+						{fmtNum(aiTotalAll)} <span class="text-sm">· {aiPct}%</span>
 					</div>
 				</div>
 				<div class="bg-background p-3 text-center">
 					<div class="text-muted-foreground text-[11px] uppercase tracking-wide">Human-written<HelpTip text="Test cases with no AI attribution in the affected lines." /></div>
 					<div class="mt-1 text-lg font-semibold" style="color: {HUMAN_COLOR}">
-						{fmtNum(humanTotalAll())} <span class="text-sm">· {100 - aiPct()}%</span>
+						{fmtNum(humanTotalAll)} <span class="text-sm">· {100 - aiPct}%</span>
 					</div>
 				</div>
 				<div class="bg-background p-3 text-center">
@@ -323,7 +324,7 @@
 		<div class="border-border rounded-lg border p-3">
 			<h4 class="mb-2 text-sm font-semibold">
 				Cumulative test cases: AI vs Human
-				<HelpTip text="Running total of net test case changes (added + modified − deleted) over time, split by attribution." />
+				<HelpTip text="Running net count of test cases over time (added − deleted per week), split by attribution." />
 			</h4>
 			{#if data.time_series.length > 0}
 				<div style="height: 260px">
@@ -340,7 +341,7 @@
 					/>
 				</div>
 				<p class="text-muted-foreground mt-2 text-center text-xs">
-					AI wrote {aiPct()}% of {fmtNum(totalAll())} test case changes across {data.time_series.length} week{data.time_series.length === 1 ? '' : 's'}.
+					AI wrote {aiPct}% of {fmtNum(totalAll)} test case changes across {data.time_series.length} week{data.time_series.length === 1 ? '' : 's'}.
 				</p>
 			{:else}
 				<p class="text-muted-foreground text-sm">No data</p>
@@ -439,7 +440,7 @@
 		<div class="grid gap-4 lg:grid-cols-2">
 			<div class="border-border rounded-lg border p-3">
 				<h4 class="mb-2 text-sm font-semibold">AI vs Human by change type<HelpTip text="Added / modified / deleted test cases, split by attribution." /></h4>
-				{#if totalAll() > 0}
+				{#if totalAll > 0}
 					<div style="height: 240px">
 						<Chart
 							type="bar"
