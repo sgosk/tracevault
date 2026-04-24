@@ -390,6 +390,10 @@ async fn main() {
             get(api::test_cases::get_commit_test_cases),
         )
         .route(
+            "/api/v1/orgs/{slug}/repos/{id}/test-cases",
+            get(api::test_cases::get_repo_test_cases),
+        )
+        .route(
             "/api/v1/orgs/{slug}/traces/timeline",
             get(api::traces_ui::get_timeline),
         )

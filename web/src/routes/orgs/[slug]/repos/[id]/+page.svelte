@@ -22,6 +22,34 @@
 		committed_at: string | null;
 	}
 
+	type TestClass = 'unit' | 'integration' | 'e2e' | 'other' | 'unknown';
+
+	interface RepoTestCase {
+		file_path: string;
+		suite: string | null;
+		name: string;
+		class: TestClass | null;
+		added_by: string | null;
+		added_at: string | null;
+		last_change_type: string;
+		last_committed_at: string | null;
+		ai_events: number;
+		human_events: number;
+		ai_percent: number;
+	}
+
+	interface RepoTestCasesResponse {
+		cases: RepoTestCase[];
+		classification_pending: number;
+	}
+
+	interface TestRow extends RepoTestCase {
+		id: string;
+		test_label: string;
+		class_label: string;
+		total_events: number;
+	}
+
 	let expandedCommitId: string | null = $state(null);
 
 	function firstLine(msg: string | null): string {
@@ -82,6 +110,38 @@
 	let evaluationsError = $state('');
 	let syncing = $state(false);
 
+	// Tests section
+	let tests: RepoTestCase[] = $state([]);
+	let testsLoading = $state(true);
+	let testsError = $state('');
+	let testsClassificationPending = $state(0);
+	let testFilterClass = $state<'all' | TestClass>('all');
+	let testIncludeDeleted = $state(false);
+
+	const AI_COLOR = '#8b5cf6';
+	const HUMAN_COLOR = '#10b981';
+
+	const CLASS_STYLES: Record<TestClass, { color: string; label: string }> = {
+		unit: { color: '#3b82f6', label: 'unit' },
+		integration: { color: '#14b8a6', label: 'integration' },
+		e2e: { color: '#ec4899', label: 'e2e' },
+		other: { color: '#6b7280', label: 'other' },
+		unknown: { color: '#9ca3af', label: 'unknown' }
+	};
+
+	function classPillStyle(cls: TestClass): string {
+		const c = CLASS_STYLES[cls]?.color ?? CLASS_STYLES.unknown.color;
+		return `background: ${c}1f; color: ${c}; border: 1px solid ${c}40`;
+	}
+
+	function hexToRgba(hex: string, a: number): string {
+		const h = hex.replace('#', '');
+		const r = parseInt(h.slice(0, 2), 16);
+		const g = parseInt(h.slice(2, 4), 16);
+		const b = parseInt(h.slice(4, 6), 16);
+		return `rgba(${r},${g},${b},${a})`;
+	}
+
 	// Activity filters
 	let filterResult = $state('all'); // all | pass | fail | warn | skip
 	let filterPolicyId = $state('all');
@@ -111,7 +171,8 @@
 		await Promise.all([
 			loadRepo().then(() => loadCommits()),
 			loadPolicies(),
-			loadEvaluations()
+			loadEvaluations(),
+			loadTests()
 		]);
 	});
 
@@ -151,6 +212,39 @@
 			syncing = false;
 		}
 	}
+
+	async function loadTests() {
+		testsLoading = true;
+		testsError = '';
+		try {
+			const resp = await api.get<RepoTestCasesResponse>(
+				`/api/v1/orgs/${slug}/repos/${repoId}/test-cases`
+			);
+			tests = resp.cases;
+			testsClassificationPending = resp.classification_pending;
+		} catch (err) {
+			testsError = err instanceof Error ? err.message : 'Failed to load tests';
+		} finally {
+			testsLoading = false;
+		}
+	}
+
+	const testRows = $derived.by<TestRow[]>(() => {
+		return tests
+			.filter((t) => testIncludeDeleted || t.last_change_type !== 'D')
+			.filter((t) => {
+				if (testFilterClass === 'all') return true;
+				const cls = (t.class ?? 'unknown') as TestClass;
+				return cls === testFilterClass;
+			})
+			.map((t) => ({
+				...t,
+				id: `${t.file_path}::${t.suite ?? ''}::${t.name}`,
+				test_label: t.suite ? `${t.suite} › ${t.name}` : t.name,
+				class_label: (t.class ?? 'unknown') as string,
+				total_events: t.ai_events + t.human_events
+			}));
+	});
 
 	async function loadCommits() {
 		try {
@@ -318,6 +412,17 @@
 		{ key: 'ai_sessions_count', label: 'AI Sessions', sortable: true },
 		{ key: 'files_changed', label: 'Files', sortable: true },
 		{ key: 'committed_at', label: 'Date', sortable: true }
+	];
+
+	const testColumns = [
+		{ key: 'test_label', label: 'Test', sortable: true },
+		{ key: 'file_path', label: 'File', sortable: true },
+		{ key: 'class_label', label: 'Class', sortable: true },
+		{ key: 'added_by', label: 'Added by', sortable: true },
+		{ key: 'added_at', label: 'Added', sortable: true },
+		{ key: 'ai_percent', label: 'AI %', sortable: true },
+		{ key: 'total_events', label: 'Changes', sortable: true },
+		{ key: 'last_change_type', label: 'Status', sortable: true }
 	];
 </script>
 
@@ -677,6 +782,128 @@
 						<div class="py-3 px-4 bg-muted/20">
 							<pre class="whitespace-pre-wrap text-xs text-muted-foreground font-mono">{(row.message as string).trim()}</pre>
 						</div>
+					{/if}
+				{/snippet}
+			</DataTable>
+		{/if}
+	</div>
+
+	<!-- Tests Section -->
+	<div class="space-y-2">
+		<div class="flex items-center justify-between gap-3">
+			<div class="flex items-baseline gap-3">
+				<h2 class="text-sm font-semibold">Tests</h2>
+				{#if !testsLoading && !testsError && tests.length > 0}
+					<span class="text-muted-foreground text-xs">
+						{tests.length} test{tests.length === 1 ? '' : 's'}
+						{#if testsClassificationPending > 0}
+							· <span class="text-[#f6b144]">{testsClassificationPending} classifying…</span>
+						{/if}
+					</span>
+				{/if}
+			</div>
+			<div class="flex items-center gap-2">
+				<Select.Root
+					type="single"
+					value={testFilterClass}
+					onValueChange={(v) => { if (v) testFilterClass = v as 'all' | TestClass; }}
+				>
+					<Select.Trigger class="h-8 w-[140px] text-xs">
+						{testFilterClass === 'all' ? 'All classes' : testFilterClass}
+					</Select.Trigger>
+					<Select.Content>
+						<Select.Item value="all">All classes</Select.Item>
+						<Select.Item value="unit">unit</Select.Item>
+						<Select.Item value="integration">integration</Select.Item>
+						<Select.Item value="e2e">e2e</Select.Item>
+						<Select.Item value="other">other</Select.Item>
+						<Select.Item value="unknown">unknown</Select.Item>
+					</Select.Content>
+				</Select.Root>
+				<label class="text-muted-foreground flex items-center gap-1.5 text-xs">
+					<input
+						type="checkbox"
+						class="h-3.5 w-3.5 accent-primary"
+						bind:checked={testIncludeDeleted}
+					/>
+					Include deleted
+				</label>
+				<Button size="sm" variant="outline" onclick={loadTests}>Refresh</Button>
+			</div>
+		</div>
+		{#if testsLoading}
+			<div class="text-muted-foreground flex items-center justify-center gap-2 py-12 text-sm">
+				<span class="inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"></span>
+				Loading...
+			</div>
+		{:else if testsError}
+			<p class="text-destructive">{testsError}</p>
+		{:else if tests.length === 0}
+			<p class="text-muted-foreground text-sm">No test cases recorded for this repo yet. Run <code class="font-mono text-xs">tracevault scan</code> on commits that touch tests to populate this view.</p>
+		{:else}
+			<DataTable
+				columns={testColumns}
+				rows={testRows}
+				searchKeys={['test_label', 'name', 'file_path', 'suite', 'added_by', 'class_label']}
+				defaultSort="ai_percent"
+				defaultSortDir="desc"
+				rowIdKey="id"
+			>
+				{#snippet children({ row, col })}
+					{#if col.key === 'test_label'}
+						<span class="font-medium">{row.test_label}</span>
+					{:else if col.key === 'file_path'}
+						<a
+							href="/orgs/{slug}/repos/{repoId}/code/{encodeURIComponent(row.file_path as string)}"
+							class="font-mono text-muted-foreground hover:underline"
+							onclick={(e) => e.stopPropagation()}
+							title={row.file_path as string}
+						>
+							{(row.file_path as string).split('/').pop()}
+						</a>
+					{:else if col.key === 'class_label'}
+						{@const cls = (row.class ?? 'unknown') as TestClass}
+						<span class="rounded-full px-2 py-0.5 text-[10px] font-medium" style={classPillStyle(cls)}>
+							{CLASS_STYLES[cls].label}
+						</span>
+					{:else if col.key === 'added_by'}
+						<span class="text-muted-foreground">{row.added_by ?? '-'}</span>
+					{:else if col.key === 'added_at'}
+						{row.added_at ? formatDate(row.added_at as string) : '-'}
+					{:else if col.key === 'ai_percent'}
+						{@const total = (row.ai_events as number) + (row.human_events as number)}
+						{#if total === 0}
+							<span class="text-muted-foreground">-</span>
+						{:else}
+							{@const pct = row.ai_percent as number}
+							<div class="flex items-center gap-2">
+								<div
+									class="relative h-1.5 w-24 overflow-hidden rounded-full"
+									style="background: {hexToRgba(HUMAN_COLOR, 0.25)}"
+									title="{row.ai_events} AI / {row.human_events} human"
+								>
+									<div
+										class="absolute inset-y-0 left-0"
+										style="width: {pct}%; background: {AI_COLOR}"
+									></div>
+								</div>
+								<span class="w-9 text-right font-mono text-xs tabular-nums" style="color: {pct >= 50 ? AI_COLOR : HUMAN_COLOR}">
+									{pct}%
+								</span>
+							</div>
+						{/if}
+					{:else if col.key === 'total_events'}
+						<span class="font-mono tabular-nums">{row.total_events}</span>
+					{:else if col.key === 'last_change_type'}
+						{#if row.last_change_type === 'D'}
+							<span class="rounded-full px-2 py-0.5 text-[10px]" style="background: rgba(239,68,68,0.12); color: #ef4444; border: 1px solid rgba(239,68,68,0.25)">deleted</span>
+						{:else if row.last_change_type === 'A'}
+							<span class="rounded-full px-2 py-0.5 text-[10px]" style="background: rgba(34,197,94,0.12); color: #22c55e; border: 1px solid rgba(34,197,94,0.25)">new</span>
+						{:else}
+							<span class="rounded-full px-2 py-0.5 text-[10px]" style="background: rgba(246,177,68,0.12); color: #f6b144; border: 1px solid rgba(246,177,68,0.25)">modified</span>
+						{/if}
+					{:else}
+						{row[col.key] ?? '-'}
 					{/if}
 				{/snippet}
 			</DataTable>
