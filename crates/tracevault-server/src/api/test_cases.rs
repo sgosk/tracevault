@@ -419,9 +419,55 @@ pub async fn get_analytics_test_cases(
     by_author.sort_by(|a, b| entry_total(&b.ai, &b.human).cmp(&entry_total(&a.ai, &a.human)));
     by_author.truncate(10);
 
+    // --- top_files ---
+    let top_files_rows = sqlx::query_as::<_, (String, bool, i64)>(
+        "SELECT ctc.file_path, ctc.ai_attributed, COUNT(*)
+         FROM commit_test_cases ctc
+         JOIN commits c ON c.id = ctc.commit_id
+         JOIN repos r ON r.id = c.repo_id
+         WHERE r.org_id = $1
+           AND ($2::TEXT IS NULL OR r.name = $2)
+           AND ($3::TIMESTAMPTZ IS NULL OR c.committed_at >= $3)
+           AND ($4::TIMESTAMPTZ IS NULL OR c.committed_at <= $4)
+         GROUP BY ctc.file_path, ctc.ai_attributed",
+    )
+    .bind(auth.org_id)
+    .bind(&q.repo)
+    .bind(q.from)
+    .bind(q.to)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut top_files: Vec<TestCaseTopFileEntry> = Vec::new();
+    for (file_path, ai, count) in top_files_rows {
+        let entry = match top_files.iter_mut().find(|e| e.file_path == file_path) {
+            Some(e) => e,
+            None => {
+                top_files.push(TestCaseTopFileEntry {
+                    file_path: file_path.clone(),
+                    ai: 0,
+                    human: 0,
+                    total: 0,
+                });
+                top_files.last_mut().unwrap()
+            }
+        };
+        if ai {
+            entry.ai += count;
+        } else {
+            entry.human += count;
+        }
+        entry.total += count;
+    }
+    top_files.sort_by(|a, b| b.total.cmp(&a.total));
+    top_files.truncate(10);
+
     Ok(Json(TestCaseAnalyticsResponse {
         totals,
         ai_totals,
         time_series: series,
+        by_repo,
+        by_author,
+        top_files,
     }))
 }
