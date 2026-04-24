@@ -150,6 +150,9 @@ pub struct CommitListItem {
     pub message: Option<String>,
     pub files_changed: Option<i64>,
     pub ai_sessions_count: Option<i64>,
+    pub tests_added: Option<i64>,
+    pub tests_modified: Option<i64>,
+    pub tests_deleted: Option<i64>,
     pub committed_at: Option<DateTime<Utc>>,
 }
 
@@ -515,6 +518,12 @@ pub async fn list_commits(
         "SELECT c.id, c.commit_sha, c.branch, c.author, c.message,
                 COUNT(DISTINCT ca.file_path) AS files_changed,
                 COUNT(DISTINCT ca.session_id) AS ai_sessions_count,
+                (SELECT COUNT(*) FROM commit_test_cases ctc
+                    WHERE ctc.commit_id = c.id AND ctc.change_type = 'A') AS tests_added,
+                (SELECT COUNT(*) FROM commit_test_cases ctc
+                    WHERE ctc.commit_id = c.id AND ctc.change_type = 'M') AS tests_modified,
+                (SELECT COUNT(*) FROM commit_test_cases ctc
+                    WHERE ctc.commit_id = c.id AND ctc.change_type = 'D') AS tests_deleted,
                 c.committed_at
          FROM commits c
          JOIN repos r ON c.repo_id = r.id

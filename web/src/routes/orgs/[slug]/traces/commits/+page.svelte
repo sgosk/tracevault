@@ -6,6 +6,9 @@
 	import LoadingState from '$lib/components/LoadingState.svelte';
 	import ErrorState from '$lib/components/ErrorState.svelte';
 	import EmptyState from '$lib/components/EmptyState.svelte';
+	import PlusIcon from '@lucide/svelte/icons/plus';
+	import PencilIcon from '@lucide/svelte/icons/pencil';
+	import MinusIcon from '@lucide/svelte/icons/minus';
 
 	interface CommitListItem {
 		id: string;
@@ -15,6 +18,9 @@
 		message: string | null;
 		files_changed: number;
 		ai_sessions_count: number;
+		tests_added: number;
+		tests_modified: number;
+		tests_deleted: number;
 		committed_at: string;
 	}
 
@@ -54,6 +60,7 @@
 		{ key: 'author', label: 'Author', sortable: true },
 		{ key: 'files_changed', label: 'Files Changed', sortable: true },
 		{ key: 'ai_sessions_count', label: 'AI Sessions', sortable: true },
+		{ key: 'tests', label: 'Tests' },
 		{ key: 'committed_at', label: 'Committed', sortable: true }
 	];
 
@@ -106,6 +113,40 @@
 					{/if}
 				{:else if col.key === 'files_changed' || col.key === 'ai_sessions_count'}
 					<span class="font-mono text-sm">{row[col.key]}</span>
+				{:else if col.key === 'tests'}
+					{@const added = Number(row.tests_added ?? 0)}
+					{@const modified = Number(row.tests_modified ?? 0)}
+					{@const deleted = Number(row.tests_deleted ?? 0)}
+					{#if added + modified + deleted === 0}
+						<span class="text-muted-foreground">-</span>
+					{:else}
+						<div class="flex items-center gap-3 text-xs" style="font-variant-numeric: tabular-nums">
+							<span
+								class="inline-flex items-center gap-1"
+								style="color: {added > 0 ? '#10b981' : 'var(--muted-foreground)'}"
+								title="{added} added"
+							>
+								<PlusIcon class="h-3 w-3 flex-none" />
+								<span class="inline-block min-w-[2ch] text-right font-mono font-semibold">{added}</span>
+							</span>
+							<span
+								class="inline-flex items-center gap-1"
+								style="color: {modified > 0 ? '#f59e0b' : 'var(--muted-foreground)'}"
+								title="{modified} modified"
+							>
+								<PencilIcon class="h-3 w-3 flex-none" />
+								<span class="inline-block min-w-[2ch] text-right font-mono font-semibold">{modified}</span>
+							</span>
+							<span
+								class="inline-flex items-center gap-1"
+								style="color: {deleted > 0 ? '#ef4444' : 'var(--muted-foreground)'}"
+								title="{deleted} deleted"
+							>
+								<MinusIcon class="h-3 w-3 flex-none" />
+								<span class="inline-block min-w-[2ch] text-right font-mono font-semibold">{deleted}</span>
+							</span>
+						</div>
+					{/if}
 				{:else if col.key === 'committed_at'}
 					<span class="text-muted-foreground">{fmtRelativeTime(row.committed_at as string | null)}</span>
 				{:else if col.key === 'author'}
