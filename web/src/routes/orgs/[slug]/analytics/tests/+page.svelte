@@ -223,6 +223,49 @@
 			]
 		};
 	}
+
+	function amdCompareData(d: TestAnalyticsResponse) {
+		return {
+			labels: ['Added', 'Modified', 'Deleted'],
+			datasets: [
+				{
+					label: 'AI',
+					data: [d.ai_totals.added, d.ai_totals.modified, d.ai_totals.deleted],
+					backgroundColor: AI_COLOR
+				},
+				{
+					label: 'Human',
+					data: [
+						d.totals.added - d.ai_totals.added,
+						d.totals.modified - d.ai_totals.modified,
+						d.totals.deleted - d.ai_totals.deleted
+					],
+					backgroundColor: HUMAN_COLOR
+				}
+			]
+		};
+	}
+
+	function topFilesChartData(d: TestAnalyticsResponse) {
+		const rows = d.top_files;
+		return {
+			labels: rows.map((f) => short(f.file_path, 40)),
+			datasets: [
+				{
+					label: 'AI',
+					data: rows.map((f) => f.ai),
+					backgroundColor: AI_COLOR,
+					stack: 'x'
+				},
+				{
+					label: 'Human',
+					data: rows.map((f) => f.human),
+					backgroundColor: HUMAN_COLOR,
+					stack: 'x'
+				}
+			]
+		};
+	}
 </script>
 
 <svelte:head>
@@ -377,6 +420,50 @@
 						<Chart
 							type="bar"
 							data={byAuthorChartData(data)}
+							options={{
+								responsive: true,
+								maintainAspectRatio: false,
+								indexAxis: 'y',
+								scales: { x: { stacked: true, beginAtZero: true }, y: { stacked: true } },
+								plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
+							} as any}
+						/>
+					</div>
+				{:else}
+					<p class="text-muted-foreground text-sm">No data</p>
+				{/if}
+			</div>
+		</div>
+
+		<!-- Behavior -->
+		<div class="grid gap-4 lg:grid-cols-2">
+			<div class="border-border rounded-lg border p-3">
+				<h4 class="mb-2 text-sm font-semibold">AI vs Human by change type<HelpTip text="Added / modified / deleted test cases, split by attribution." /></h4>
+				{#if totalAll() > 0}
+					<div style="height: 240px">
+						<Chart
+							type="bar"
+							data={amdCompareData(data)}
+							options={{
+								responsive: true,
+								maintainAspectRatio: false,
+								scales: { y: { beginAtZero: true } },
+								plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
+							} as any}
+						/>
+					</div>
+				{:else}
+					<p class="text-muted-foreground text-sm">No data</p>
+				{/if}
+			</div>
+
+			<div class="border-border rounded-lg border p-3">
+				<h4 class="mb-2 text-sm font-semibold">Top churned test files<HelpTip text="Test files with the most case-level changes; bar split by AI vs Human." /></h4>
+				{#if data.top_files.length > 0}
+					<div style="height: 240px">
+						<Chart
+							type="bar"
+							data={topFilesChartData(data)}
 							options={{
 								responsive: true,
 								maintainAspectRatio: false,
