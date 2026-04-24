@@ -181,6 +181,48 @@
 			]
 		};
 	}
+
+	function byRepoChartData(d: TestAnalyticsResponse) {
+		const rows = d.by_repo;
+		return {
+			labels: rows.map((r) => short(r.repo, 24)),
+			datasets: [
+				{
+					label: 'AI',
+					data: rows.map((r) => r.ai.added + r.ai.modified + r.ai.deleted),
+					backgroundColor: AI_COLOR,
+					stack: 'x'
+				},
+				{
+					label: 'Human',
+					data: rows.map((r) => r.human.added + r.human.modified + r.human.deleted),
+					backgroundColor: HUMAN_COLOR,
+					stack: 'x'
+				}
+			]
+		};
+	}
+
+	function byAuthorChartData(d: TestAnalyticsResponse) {
+		const rows = d.by_author;
+		return {
+			labels: rows.map((a) => short(a.author, 24)),
+			datasets: [
+				{
+					label: 'AI',
+					data: rows.map((a) => a.ai.added + a.ai.modified + a.ai.deleted),
+					backgroundColor: AI_COLOR,
+					stack: 'x'
+				},
+				{
+					label: 'Human',
+					data: rows.map((a) => a.human.added + a.human.modified + a.human.deleted),
+					backgroundColor: HUMAN_COLOR,
+					stack: 'x'
+				}
+			]
+		};
+	}
 </script>
 
 <svelte:head>
@@ -296,6 +338,51 @@
 								maintainAspectRatio: false,
 								scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } },
 								plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } } }
+							} as any}
+						/>
+					</div>
+				{:else}
+					<p class="text-muted-foreground text-sm">No data</p>
+				{/if}
+			</div>
+		</div>
+
+		<!-- People & repos -->
+		<div class="grid gap-4 lg:grid-cols-2">
+			<div class="border-border rounded-lg border p-3">
+				<h4 class="mb-2 text-sm font-semibold">Top repos by test changes<HelpTip text="Repositories ranked by total test case changes; bar split by AI vs Human." /></h4>
+				{#if data.by_repo.length > 0}
+					<div style="height: 240px">
+						<Chart
+							type="bar"
+							data={byRepoChartData(data)}
+							options={{
+								responsive: true,
+								maintainAspectRatio: false,
+								indexAxis: 'y',
+								scales: { x: { stacked: true, beginAtZero: true }, y: { stacked: true } },
+								plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
+							} as any}
+						/>
+					</div>
+				{:else}
+					<p class="text-muted-foreground text-sm">No data</p>
+				{/if}
+			</div>
+
+			<div class="border-border rounded-lg border p-3">
+				<h4 class="mb-2 text-sm font-semibold">Top authors by test changes<HelpTip text="Developers ranked by total test case changes; bar split by AI vs Human." /></h4>
+				{#if data.by_author.length > 0}
+					<div style="height: 240px">
+						<Chart
+							type="bar"
+							data={byAuthorChartData(data)}
+							options={{
+								responsive: true,
+								maintainAspectRatio: false,
+								indexAxis: 'y',
+								scales: { x: { stacked: true, beginAtZero: true }, y: { stacked: true } },
+								plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
 							} as any}
 						/>
 					</div>
