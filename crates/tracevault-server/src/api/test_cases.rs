@@ -145,6 +145,10 @@ fn change_rank(c: &str) -> u8 {
     }
 }
 
+fn entry_total(ai: &TestCaseByType, human: &TestCaseByType) -> i64 {
+    ai.added + ai.modified + ai.deleted + human.added + human.modified + human.deleted
+}
+
 // ── Analytics: GET /api/v1/orgs/{slug}/analytics/test-cases ──────────
 
 #[derive(Debug, Deserialize)]
@@ -325,6 +329,49 @@ pub async fn get_analytics_test_cases(
             _ => {}
         }
     }
+
+    // --- by_repo ---
+    let by_repo_rows = sqlx::query_as::<_, (String, String, bool, i64)>(
+        "SELECT r.name, ctc.change_type, ctc.ai_attributed, COUNT(*)
+         FROM commit_test_cases ctc
+         JOIN commits c ON c.id = ctc.commit_id
+         JOIN repos r ON r.id = c.repo_id
+         WHERE r.org_id = $1
+           AND ($2::TEXT IS NULL OR r.name = $2)
+           AND ($3::TIMESTAMPTZ IS NULL OR c.committed_at >= $3)
+           AND ($4::TIMESTAMPTZ IS NULL OR c.committed_at <= $4)
+         GROUP BY r.name, ctc.change_type, ctc.ai_attributed",
+    )
+    .bind(auth.org_id)
+    .bind(&q.repo)
+    .bind(q.from)
+    .bind(q.to)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut by_repo: Vec<TestCaseByRepoEntry> = Vec::new();
+    for (repo_name, change_type, ai, count) in by_repo_rows {
+        let entry = match by_repo.iter_mut().find(|e| e.repo == repo_name) {
+            Some(e) => e,
+            None => {
+                by_repo.push(TestCaseByRepoEntry {
+                    repo: repo_name.clone(),
+                    ai: TestCaseByType::default(),
+                    human: TestCaseByType::default(),
+                });
+                by_repo.last_mut().unwrap()
+            }
+        };
+        let bucket = if ai { &mut entry.ai } else { &mut entry.human };
+        match change_type.as_str() {
+            "A" => bucket.added += count,
+            "M" => bucket.modified += count,
+            "D" => bucket.deleted += count,
+            _ => {}
+        }
+    }
+    by_repo.sort_by(|a, b| entry_total(&b.ai, &b.human).cmp(&entry_total(&a.ai, &a.human)));
+    by_repo.truncate(10);
 
     Ok(Json(TestCaseAnalyticsResponse {
         totals,
