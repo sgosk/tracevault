@@ -33,6 +33,9 @@
 		added_at: string | null;
 		last_change_type: string;
 		last_committed_at: string | null;
+		start_line: number | null;
+		end_line: number | null;
+		last_commit_sha: string | null;
 		ai_events: number;
 		human_events: number;
 		ai_percent: number;
@@ -850,11 +853,28 @@
 				rowIdKey="id"
 			>
 				{#snippet children({ row, col })}
+					{@const line = row.start_line as number | null}
+					{@const sha = row.last_commit_sha as string | null}
+					{@const canLink = row.last_change_type !== 'D'}
+					{@const href = canLink
+						? `/orgs/${slug}/repos/${repoId}/code/${encodeURIComponent(row.file_path as string)}${sha ? `?ref=${sha}` : ''}${line ? `${sha ? '&' : '?'}line=${line}` : ''}`
+						: null}
 					{#if col.key === 'test_label'}
-						<span class="font-medium">{row.test_label}</span>
+						{#if href}
+							<a
+								{href}
+								class="font-medium hover:underline"
+								onclick={(e) => e.stopPropagation()}
+								title="Jump to {row.file_path}{line ? `:${line}` : ''}"
+							>
+								{row.test_label}
+							</a>
+						{:else}
+							<span class="text-muted-foreground font-medium line-through" title="Test was deleted">{row.test_label}</span>
+						{/if}
 					{:else if col.key === 'file_path'}
 						<a
-							href="/orgs/{slug}/repos/{repoId}/code/{encodeURIComponent(row.file_path as string)}"
+							href={href ?? `/orgs/${slug}/repos/${repoId}/code/${encodeURIComponent(row.file_path as string)}`}
 							class="font-mono text-muted-foreground hover:underline"
 							onclick={(e) => e.stopPropagation()}
 							title={row.file_path as string}

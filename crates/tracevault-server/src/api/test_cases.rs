@@ -610,6 +610,9 @@ pub struct RepoTestCase {
     pub added_at: Option<chrono::DateTime<chrono::Utc>>,
     pub last_change_type: String,
     pub last_committed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub start_line: Option<i32>,
+    pub end_line: Option<i32>,
+    pub last_commit_sha: Option<String>,
     pub ai_events: i64,
     pub human_events: i64,
     pub ai_percent: i32,
@@ -650,6 +653,9 @@ pub async fn get_repo_test_cases(
             Option<chrono::DateTime<chrono::Utc>>,
             Option<String>,
             String,
+            Option<i32>,
+            Option<i32>,
+            Option<String>,
             i64,
             i64,
         ),
@@ -667,6 +673,12 @@ pub async fn get_repo_test_cases(
                  FILTER (WHERE ctc.test_class IS NOT NULL))[1]               AS test_class,
             (ARRAY_AGG(ctc.change_type ORDER BY c.committed_at DESC NULLS LAST))[1]
                                                                              AS last_change_type,
+            (ARRAY_AGG(ctc.start_line ORDER BY c.committed_at DESC NULLS LAST)
+                 FILTER (WHERE ctc.change_type IN ('A','M')))[1]             AS start_line,
+            (ARRAY_AGG(ctc.end_line ORDER BY c.committed_at DESC NULLS LAST)
+                 FILTER (WHERE ctc.change_type IN ('A','M')))[1]             AS end_line,
+            (ARRAY_AGG(c.commit_sha ORDER BY c.committed_at DESC NULLS LAST)
+                 FILTER (WHERE ctc.change_type IN ('A','M')))[1]             AS last_commit_sha,
             COUNT(*) FILTER (WHERE ctc.ai_attributed AND ctc.change_type IN ('A','M'))       AS ai_events,
             COUNT(*) FILTER (WHERE NOT ctc.ai_attributed AND ctc.change_type IN ('A','M'))   AS human_events
         FROM commit_test_cases ctc
@@ -690,6 +702,9 @@ pub async fn get_repo_test_cases(
         last_committed_at,
         test_class,
         last_change_type,
+        start_line,
+        end_line,
+        last_commit_sha,
         ai_events,
         human_events,
     ) in rows
@@ -709,6 +724,9 @@ pub async fn get_repo_test_cases(
             added_at,
             last_change_type,
             last_committed_at,
+            start_line,
+            end_line,
+            last_commit_sha,
             ai_events,
             human_events,
             ai_percent,
