@@ -200,6 +200,54 @@ pub struct TestCaseTotals {
     pub deleted: i64,
 }
 
+#[derive(Debug, Serialize, Default, Clone)]
+pub struct TestCaseByType {
+    pub added: i64,
+    pub modified: i64,
+    pub deleted: i64,
+}
+
+#[derive(Debug, Serialize, Default, Clone)]
+pub struct TestClassCounts {
+    pub unit: TestCaseByType,
+    pub integration: TestCaseByType,
+    pub e2e: TestCaseByType,
+    pub other: TestCaseByType,
+    pub unclassified: TestCaseByType,
+}
+
+#[derive(Debug, Serialize, Default, Clone)]
+pub struct TestClassWithAi {
+    pub total: i64,
+    pub ai_total: i64,
+}
+
+#[derive(Debug, Serialize, Default, Clone)]
+pub struct TestClassTimeBuckets {
+    pub unit: TestClassWithAi,
+    pub integration: TestClassWithAi,
+    pub e2e: TestClassWithAi,
+    pub other: TestClassWithAi,
+    pub unclassified: TestClassWithAi,
+}
+
+#[derive(Debug, Serialize, Default, Clone)]
+pub struct TestClassTotals {
+    pub unit: i64,
+    pub integration: i64,
+    pub e2e: i64,
+    pub other: i64,
+    pub unclassified: i64,
+}
+
+#[derive(Debug, Serialize, Default, Clone)]
+pub struct ClassificationCoverage {
+    pub classified: i64,
+    pub pending: i64,
+    pub failed: i64,
+    pub total: i64,
+}
+
 #[derive(Debug, Serialize, Clone)]
 pub struct TestCaseWeekBucket {
     pub week_start: String,
@@ -209,13 +257,7 @@ pub struct TestCaseWeekBucket {
     pub ai_added: i64,
     pub ai_modified: i64,
     pub ai_deleted: i64,
-}
-
-#[derive(Debug, Serialize, Default, Clone)]
-pub struct TestCaseByType {
-    pub added: i64,
-    pub modified: i64,
-    pub deleted: i64,
+    pub by_class: TestClassTimeBuckets,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -223,6 +265,7 @@ pub struct TestCaseByRepoEntry {
     pub repo: String,
     pub ai: TestCaseByType,
     pub human: TestCaseByType,
+    pub by_class: TestClassTotals,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -232,22 +275,70 @@ pub struct TestCaseByAuthorEntry {
     pub human: TestCaseByType,
 }
 
-#[derive(Debug, Serialize, Clone)]
-pub struct TestCaseTopFileEntry {
-    pub file_path: String,
-    pub ai: i64,
-    pub human: i64,
-    pub total: i64,
-}
-
 #[derive(Debug, Serialize)]
 pub struct TestCaseAnalyticsResponse {
     pub totals: TestCaseTotals,
     pub ai_totals: TestCaseTotals,
+    pub totals_by_class: TestClassCounts,
+    pub ai_totals_by_class: TestClassCounts,
+    pub classification_coverage: ClassificationCoverage,
     pub time_series: Vec<TestCaseWeekBucket>,
     pub by_repo: Vec<TestCaseByRepoEntry>,
     pub by_author: Vec<TestCaseByAuthorEntry>,
-    pub top_files: Vec<TestCaseTopFileEntry>,
+}
+
+fn class_counts_bucket_mut<'a>(
+    counts: &'a mut TestClassCounts,
+    klass: &str,
+) -> &'a mut TestCaseByType {
+    match klass {
+        "unit" => &mut counts.unit,
+        "integration" => &mut counts.integration,
+        "e2e" => &mut counts.e2e,
+        "other" => &mut counts.other,
+        _ => &mut counts.unclassified,
+    }
+}
+
+fn class_time_bucket_mut<'a>(
+    b: &'a mut TestClassTimeBuckets,
+    klass: &str,
+) -> &'a mut TestClassWithAi {
+    match klass {
+        "unit" => &mut b.unit,
+        "integration" => &mut b.integration,
+        "e2e" => &mut b.e2e,
+        "other" => &mut b.other,
+        _ => &mut b.unclassified,
+    }
+}
+
+fn class_totals_bucket_mut<'a>(t: &'a mut TestClassTotals, klass: &str) -> &'a mut i64 {
+    match klass {
+        "unit" => &mut t.unit,
+        "integration" => &mut t.integration,
+        "e2e" => &mut t.e2e,
+        "other" => &mut t.other,
+        _ => &mut t.unclassified,
+    }
+}
+
+fn add_change(bucket: &mut TestCaseByType, change_type: &str, count: i64) {
+    match change_type {
+        "A" => bucket.added += count,
+        "M" => bucket.modified += count,
+        "D" => bucket.deleted += count,
+        _ => {}
+    }
+}
+
+fn add_change_totals(totals: &mut TestCaseTotals, change_type: &str, count: i64) {
+    match change_type {
+        "A" => totals.added += count,
+        "M" => totals.modified += count,
+        "D" => totals.deleted += count,
+        _ => {}
+    }
 }
 
 pub async fn get_analytics_test_cases(
@@ -255,17 +346,22 @@ pub async fn get_analytics_test_cases(
     auth: OrgAuth,
     Query(q): Query<AnalyticsTestCasesQuery>,
 ) -> Result<Json<TestCaseAnalyticsResponse>, AppError> {
-    // Aggregate totals by change_type and ai_attributed.
-    let rows = sqlx::query_as::<_, (String, bool, i64)>(
-        "SELECT ctc.change_type, ctc.ai_attributed, COUNT(*)
+    // Aggregate totals by class + change_type + ai_attributed in one pass.
+    let totals_rows = sqlx::query_as::<_, (String, String, bool, i64)>(
+        "SELECT CASE WHEN ctc.classification_status = 'classified'
+                     THEN COALESCE(ctc.test_class, 'unclassified')
+                     ELSE 'unclassified' END AS klass,
+                ctc.change_type,
+                ctc.ai_attributed,
+                COUNT(*)
          FROM commit_test_cases ctc
          JOIN commits c ON c.id = ctc.commit_id
-         JOIN repos r ON r.id = c.repo_id
+         JOIN repos r   ON r.id = c.repo_id
          WHERE r.org_id = $1
            AND ($2::TEXT IS NULL OR r.name = $2)
            AND ($3::TIMESTAMPTZ IS NULL OR c.committed_at >= $3)
            AND ($4::TIMESTAMPTZ IS NULL OR c.committed_at <= $4)
-         GROUP BY ctc.change_type, ctc.ai_attributed",
+         GROUP BY klass, ctc.change_type, ctc.ai_attributed",
     )
     .bind(auth.org_id)
     .bind(&q.repo)
@@ -276,45 +372,70 @@ pub async fn get_analytics_test_cases(
 
     let mut totals = TestCaseTotals::default();
     let mut ai_totals = TestCaseTotals::default();
-    for (change_type, ai, count) in rows {
-        match change_type.as_str() {
-            "A" => {
-                totals.added += count;
-                if ai {
-                    ai_totals.added += count;
-                }
-            }
-            "M" => {
-                totals.modified += count;
-                if ai {
-                    ai_totals.modified += count;
-                }
-            }
-            "D" => {
-                totals.deleted += count;
-                if ai {
-                    ai_totals.deleted += count;
-                }
-            }
+    let mut totals_by_class = TestClassCounts::default();
+    let mut ai_totals_by_class = TestClassCounts::default();
+
+    for (klass, change_type, ai, count) in totals_rows {
+        add_change_totals(&mut totals, &change_type, count);
+        if ai {
+            add_change_totals(&mut ai_totals, &change_type, count);
+        }
+        let by = class_counts_bucket_mut(&mut totals_by_class, &klass);
+        add_change(by, &change_type, count);
+        if ai {
+            let ai_by = class_counts_bucket_mut(&mut ai_totals_by_class, &klass);
+            add_change(ai_by, &change_type, count);
+        }
+    }
+
+    // Classification coverage over the same predicate window.
+    let coverage_rows = sqlx::query_as::<_, (String, i64)>(
+        "SELECT ctc.classification_status, COUNT(*)
+         FROM commit_test_cases ctc
+         JOIN commits c ON c.id = ctc.commit_id
+         JOIN repos r   ON r.id = c.repo_id
+         WHERE r.org_id = $1
+           AND ($2::TEXT IS NULL OR r.name = $2)
+           AND ($3::TIMESTAMPTZ IS NULL OR c.committed_at >= $3)
+           AND ($4::TIMESTAMPTZ IS NULL OR c.committed_at <= $4)
+         GROUP BY ctc.classification_status",
+    )
+    .bind(auth.org_id)
+    .bind(&q.repo)
+    .bind(q.from)
+    .bind(q.to)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut classification_coverage = ClassificationCoverage::default();
+    for (status, count) in coverage_rows {
+        classification_coverage.total += count;
+        match status.as_str() {
+            "classified" => classification_coverage.classified = count,
+            "pending" => classification_coverage.pending = count,
+            "failed" => classification_coverage.failed = count,
             _ => {}
         }
     }
 
-    // Weekly time series. `date_trunc('week', ...)` aligns to ISO-week Monday.
-    let weekly = sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, String, bool, i64)>(
+    // Weekly time series: week × klass × change_type × ai_attributed.
+    let weekly = sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, String, String, bool, i64)>(
         "SELECT date_trunc('week', c.committed_at) AS week_start,
+                CASE WHEN ctc.classification_status = 'classified'
+                     THEN COALESCE(ctc.test_class, 'unclassified')
+                     ELSE 'unclassified' END AS klass,
                 ctc.change_type,
                 ctc.ai_attributed,
                 COUNT(*) AS cnt
          FROM commit_test_cases ctc
          JOIN commits c ON c.id = ctc.commit_id
-         JOIN repos r ON r.id = c.repo_id
+         JOIN repos r   ON r.id = c.repo_id
          WHERE r.org_id = $1
            AND c.committed_at IS NOT NULL
            AND ($2::TEXT IS NULL OR r.name = $2)
            AND ($3::TIMESTAMPTZ IS NULL OR c.committed_at >= $3)
            AND ($4::TIMESTAMPTZ IS NULL OR c.committed_at <= $4)
-         GROUP BY week_start, ctc.change_type, ctc.ai_attributed
+         GROUP BY week_start, klass, ctc.change_type, ctc.ai_attributed
          ORDER BY week_start ASC",
     )
     .bind(auth.org_id)
@@ -325,10 +446,10 @@ pub async fn get_analytics_test_cases(
     .await?;
 
     let mut series: Vec<TestCaseWeekBucket> = Vec::new();
-    for (week_start, change_type, ai, count) in weekly {
+    for (week_start, klass, change_type, ai, count) in weekly {
         let key = week_start.format("%Y-%m-%d").to_string();
-        let bucket = match series.iter_mut().find(|b| b.week_start == key) {
-            Some(b) => b,
+        let idx = match series.iter().position(|b| b.week_start == key) {
+            Some(i) => i,
             None => {
                 series.push(TestCaseWeekBucket {
                     week_start: key.clone(),
@@ -338,10 +459,12 @@ pub async fn get_analytics_test_cases(
                     ai_added: 0,
                     ai_modified: 0,
                     ai_deleted: 0,
+                    by_class: TestClassTimeBuckets::default(),
                 });
-                series.last_mut().unwrap()
+                series.len() - 1
             }
         };
+        let bucket = &mut series[idx];
         match change_type.as_str() {
             "A" => {
                 bucket.added += count;
@@ -363,19 +486,30 @@ pub async fn get_analytics_test_cases(
             }
             _ => {}
         }
+        let cb = class_time_bucket_mut(&mut bucket.by_class, &klass);
+        cb.total += count;
+        if ai {
+            cb.ai_total += count;
+        }
     }
 
-    // --- by_repo ---
-    let by_repo_rows = sqlx::query_as::<_, (String, String, bool, i64)>(
-        "SELECT r.name, ctc.change_type, ctc.ai_attributed, COUNT(*)
+    // --- by_repo (top 10 by total test-case changes) ---
+    let by_repo_rows = sqlx::query_as::<_, (String, String, String, bool, i64)>(
+        "SELECT r.name,
+                CASE WHEN ctc.classification_status = 'classified'
+                     THEN COALESCE(ctc.test_class, 'unclassified')
+                     ELSE 'unclassified' END AS klass,
+                ctc.change_type,
+                ctc.ai_attributed,
+                COUNT(*)
          FROM commit_test_cases ctc
          JOIN commits c ON c.id = ctc.commit_id
-         JOIN repos r ON r.id = c.repo_id
+         JOIN repos r   ON r.id = c.repo_id
          WHERE r.org_id = $1
            AND ($2::TEXT IS NULL OR r.name = $2)
            AND ($3::TIMESTAMPTZ IS NULL OR c.committed_at >= $3)
            AND ($4::TIMESTAMPTZ IS NULL OR c.committed_at <= $4)
-         GROUP BY r.name, ctc.change_type, ctc.ai_attributed",
+         GROUP BY r.name, klass, ctc.change_type, ctc.ai_attributed",
     )
     .bind(auth.org_id)
     .bind(&q.repo)
@@ -385,25 +519,23 @@ pub async fn get_analytics_test_cases(
     .await?;
 
     let mut by_repo: Vec<TestCaseByRepoEntry> = Vec::new();
-    for (repo_name, change_type, ai, count) in by_repo_rows {
-        let entry = match by_repo.iter_mut().find(|e| e.repo == repo_name) {
-            Some(e) => e,
+    for (repo_name, klass, change_type, ai, count) in by_repo_rows {
+        let idx = match by_repo.iter().position(|e| e.repo == repo_name) {
+            Some(i) => i,
             None => {
                 by_repo.push(TestCaseByRepoEntry {
                     repo: repo_name.clone(),
                     ai: TestCaseByType::default(),
                     human: TestCaseByType::default(),
+                    by_class: TestClassTotals::default(),
                 });
-                by_repo.last_mut().unwrap()
+                by_repo.len() - 1
             }
         };
+        let entry = &mut by_repo[idx];
         let bucket = if ai { &mut entry.ai } else { &mut entry.human };
-        match change_type.as_str() {
-            "A" => bucket.added += count,
-            "M" => bucket.modified += count,
-            "D" => bucket.deleted += count,
-            _ => {}
-        }
+        add_change(bucket, &change_type, count);
+        *class_totals_bucket_mut(&mut entry.by_class, &klass) += count;
     }
     by_repo.sort_by(|a, b| entry_total(&b.ai, &b.human).cmp(&entry_total(&a.ai, &a.human)));
     by_repo.truncate(10);
@@ -454,56 +586,15 @@ pub async fn get_analytics_test_cases(
     by_author.sort_by(|a, b| entry_total(&b.ai, &b.human).cmp(&entry_total(&a.ai, &a.human)));
     by_author.truncate(10);
 
-    // --- top_files ---
-    let top_files_rows = sqlx::query_as::<_, (String, bool, i64)>(
-        "SELECT ctc.file_path, ctc.ai_attributed, COUNT(*)
-         FROM commit_test_cases ctc
-         JOIN commits c ON c.id = ctc.commit_id
-         JOIN repos r ON r.id = c.repo_id
-         WHERE r.org_id = $1
-           AND ($2::TEXT IS NULL OR r.name = $2)
-           AND ($3::TIMESTAMPTZ IS NULL OR c.committed_at >= $3)
-           AND ($4::TIMESTAMPTZ IS NULL OR c.committed_at <= $4)
-         GROUP BY ctc.file_path, ctc.ai_attributed",
-    )
-    .bind(auth.org_id)
-    .bind(&q.repo)
-    .bind(q.from)
-    .bind(q.to)
-    .fetch_all(&state.pool)
-    .await?;
-
-    let mut top_files: Vec<TestCaseTopFileEntry> = Vec::new();
-    for (file_path, ai, count) in top_files_rows {
-        let entry = match top_files.iter_mut().find(|e| e.file_path == file_path) {
-            Some(e) => e,
-            None => {
-                top_files.push(TestCaseTopFileEntry {
-                    file_path: file_path.clone(),
-                    ai: 0,
-                    human: 0,
-                    total: 0,
-                });
-                top_files.last_mut().unwrap()
-            }
-        };
-        if ai {
-            entry.ai += count;
-        } else {
-            entry.human += count;
-        }
-        entry.total += count;
-    }
-    top_files.sort_by(|a, b| b.total.cmp(&a.total));
-    top_files.truncate(10);
-
     Ok(Json(TestCaseAnalyticsResponse {
         totals,
         ai_totals,
+        totals_by_class,
+        ai_totals_by_class,
+        classification_coverage,
         time_series: series,
         by_repo,
         by_author,
-        top_files,
     }))
 }
 
