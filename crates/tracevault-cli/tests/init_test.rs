@@ -176,7 +176,7 @@ async fn init_installs_post_commit_hook() {
     let content = fs::read_to_string(&hook_path).unwrap();
     assert!(content.contains("#!/bin/sh"));
     assert!(content.contains("# tracevault:post-commit"));
-    assert!(content.contains("tracevault commit-push 2>/dev/null &"));
+    assert!(content.contains("(tracevault commit-push </dev/null >/dev/null 2>&1 &)"));
 }
 
 #[tokio::test]

@@ -253,7 +253,8 @@ fn install_post_commit_hook(project_root: &Path) -> Result<(), io::Error> {
     fs::create_dir_all(&hooks_dir)?;
 
     let hook_path = hooks_dir.join("post-commit");
-    let tracevault_block = format!("{POST_COMMIT_MARKER}\ntracevault commit-push 2>/dev/null &\n");
+    let tracevault_block =
+        format!("{POST_COMMIT_MARKER}\n(tracevault commit-push </dev/null >/dev/null 2>&1 &)\n");
 
     if hook_path.exists() {
         let existing = fs::read_to_string(&hook_path)?;
