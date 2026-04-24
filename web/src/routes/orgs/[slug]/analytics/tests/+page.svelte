@@ -87,6 +87,47 @@
 	function short(s: string, n = 28): string {
 		return s.length > n ? s.slice(0, n - 1) + '…' : s;
 	}
+
+	function cumulativeChartData(d: TestAnalyticsResponse) {
+		let aiAcc = 0;
+		let humanAcc = 0;
+		const labels: string[] = [];
+		const aiSeries: number[] = [];
+		const humanSeries: number[] = [];
+		for (const w of d.time_series) {
+			aiAcc += w.ai_added + w.ai_modified - w.ai_deleted;
+			const humanA = w.added - w.ai_added;
+			const humanM = w.modified - w.ai_modified;
+			const humanD = w.deleted - w.ai_deleted;
+			humanAcc += humanA + humanM - humanD;
+			labels.push(w.week_start);
+			aiSeries.push(Math.max(aiAcc, 0));
+			humanSeries.push(Math.max(humanAcc, 0));
+		}
+		return {
+			labels,
+			datasets: [
+				{
+					label: 'Human (cumulative)',
+					data: humanSeries,
+					borderColor: HUMAN_COLOR,
+					backgroundColor: HUMAN_COLOR + '55',
+					fill: 'origin' as const,
+					tension: 0.3,
+					pointRadius: 0
+				},
+				{
+					label: 'AI (cumulative)',
+					data: aiSeries,
+					borderColor: AI_COLOR,
+					backgroundColor: AI_COLOR + '99',
+					fill: 'origin' as const,
+					tension: 0.3,
+					pointRadius: 0
+				}
+			]
+		};
+	}
 </script>
 
 <svelte:head>
@@ -138,6 +179,34 @@
 					{/if}
 				</div>
 			</div>
+		</div>
+
+		<!-- Headline: cumulative AI vs Human -->
+		<div class="border-border rounded-lg border p-3">
+			<h4 class="mb-2 text-sm font-semibold">
+				Cumulative test cases: AI vs Human
+				<HelpTip text="Running total of net test case changes (added + modified − deleted) over time, split by attribution." />
+			</h4>
+			{#if data.time_series.length > 0}
+				<div style="height: 260px">
+					<Chart
+						type="line"
+						data={cumulativeChartData(data)}
+						options={{
+							responsive: true,
+							maintainAspectRatio: false,
+							interaction: { mode: 'index', intersect: false },
+							scales: { y: { beginAtZero: true } },
+							plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
+						} as any}
+					/>
+				</div>
+				<p class="text-muted-foreground mt-2 text-center text-xs">
+					AI wrote {aiPct()}% of {fmtNum(totalAll())} test case changes across {data.time_series.length} week{data.time_series.length === 1 ? '' : 's'}.
+				</p>
+			{:else}
+				<p class="text-muted-foreground text-sm">No data</p>
+			{/if}
 		</div>
 	{/if}
 </div>
