@@ -87,10 +87,7 @@ pub async fn verify(
     let repo_name = git_repo_name(project_root);
     let repos = client.list_repos(&org_slug).await?;
     let repo = repos.iter().find(|r| r.name == repo_name).ok_or_else(|| {
-        format!(
-            "Repo '{}' not found on server. Run 'tracevault sync' first.",
-            repo_name
-        )
+        format!("Repo '{repo_name}' not found on server. Run 'tracevault sync' first.")
     })?;
 
     println!(
@@ -136,7 +133,7 @@ pub async fn verify(
             } else {
                 "\x1b[31m✗\x1b[0m"
             };
-            println!("      signature: {}  chain: {}", sig_icon, chain_icon);
+            println!("      signature: {sig_icon}  chain: {chain_icon}");
         }
 
         for p in &r.policy_results {

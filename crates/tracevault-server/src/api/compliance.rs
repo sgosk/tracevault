@@ -95,8 +95,7 @@ pub async fn update_compliance_settings(
     if let Some(days) = req.retention_days {
         if days < min_retention {
             return Err(AppError::BadRequest(format!(
-                "Compliance mode '{}' requires minimum {} days retention",
-                mode, min_retention
+                "Compliance mode '{mode}' requires minimum {min_retention} days retention"
             )));
         }
     }

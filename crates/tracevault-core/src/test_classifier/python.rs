@@ -235,7 +235,9 @@ struct ClassFrame {
 }
 
 fn leading_spaces(line: &str) -> usize {
-    line.bytes().take_while(|b| *b == b' ' || *b == b'\t').count()
+    line.bytes()
+        .take_while(|b| *b == b' ' || *b == b'\t')
+        .count()
 }
 
 fn find_block_end(lines: &[&str], def_idx: usize, def_indent: usize) -> u32 {
@@ -337,8 +339,7 @@ fn def_re() -> &'static Regex {
 fn class_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(\s*([^)]*)\))?\s*:")
-            .unwrap()
+        Regex::new(r"^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(\s*([^)]*)\))?\s*:").unwrap()
     })
 }
 

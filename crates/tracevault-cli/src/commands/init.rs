@@ -115,12 +115,12 @@ pub async fn init_in_directory(
             Err(e) => {
                 let msg = e.to_string();
                 if msg.contains("404") {
-                    eprintln!("Warning: organization '{}' not found on the server.", slug);
+                    eprintln!("Warning: organization '{slug}' not found on the server.");
                     eprintln!(
                         "Create it first at your TraceVault instance, then run 'tracevault sync'."
                     );
                 } else if msg.contains("403") {
-                    eprintln!("Warning: you are not a member of organization '{}'.", slug);
+                    eprintln!("Warning: you are not a member of organization '{slug}'.");
                 } else {
                     eprintln!("Warning: could not register repo on server: {e}");
                 }

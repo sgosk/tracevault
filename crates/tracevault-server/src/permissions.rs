@@ -82,7 +82,7 @@ mod tests {
     #[test]
     fn is_valid_role_all_roles() {
         for role in VALID_ROLES {
-            assert!(is_valid_role(role), "Expected {} to be valid", role);
+            assert!(is_valid_role(role), "Expected {role} to be valid");
         }
     }
 

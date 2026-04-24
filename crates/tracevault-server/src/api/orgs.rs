@@ -55,8 +55,7 @@ pub async fn create_org(
     }
     if RESERVED_SLUGS.contains(&req_name.as_str()) {
         return Err(AppError::BadRequest(format!(
-            "'{}' is a reserved name",
-            req_name
+            "'{req_name}' is a reserved name"
         )));
     }
 

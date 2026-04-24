@@ -554,13 +554,13 @@ pub fn build_story_prompt(ctx: &StoryContext) -> String {
             prompt.push_str(&format!("Sessions: {}\n", session_ids.join(", ")));
         }
         if let Some(model) = &change.model {
-            prompt.push_str(&format!("AI Model: {}\n", model));
+            prompt.push_str(&format!("AI Model: {model}\n"));
         }
         if let Some(pct) = change.ai_percentage {
-            prompt.push_str(&format!("Attribution: {:.0}% AI-generated\n", pct));
+            prompt.push_str(&format!("Attribution: {pct:.0}% AI-generated\n"));
         }
         if let Some(excerpt) = &change.session_transcript_excerpt {
-            prompt.push_str(&format!("AI Session Transcripts:\n{}\n", excerpt));
+            prompt.push_str(&format!("AI Session Transcripts:\n{excerpt}\n"));
         }
         prompt.push('\n');
     }

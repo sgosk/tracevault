@@ -129,7 +129,7 @@ fn parse_record(record: &serde_json::Value, pricing: &ModelPricing) -> Option<Tr
                         texts.push(text.to_string());
                     }
                     if let Some(thinking) = block.get("thinking").and_then(|v| v.as_str()) {
-                        texts.push(format!("[thinking] {}", thinking));
+                        texts.push(format!("[thinking] {thinking}"));
                     }
                 }
             }
@@ -225,7 +225,7 @@ fn parse_record(record: &serde_json::Value, pricing: &ModelPricing) -> Option<Tr
                     .get("file")
                     .and_then(|f| f.get("filePath").and_then(|v| v.as_str()))
                 {
-                    tool_name = Some(format!("Read: {}", file));
+                    tool_name = Some(format!("Read: {file}"));
                 } else if tur.get("filenames").is_some() {
                     tool_name = Some("Glob".to_string());
                 } else if tur.get("stdout").is_some() {
@@ -251,7 +251,7 @@ fn parse_record(record: &serde_json::Value, pricing: &ModelPricing) -> Option<Tr
             let hook_event = data.and_then(|d| d.get("hookEvent").and_then(|v| v.as_str()));
             let text = hook_event.map(|e| {
                 if let Some(ref name) = hook_name {
-                    format!("{}: {}", e, name)
+                    format!("{e}: {name}")
                 } else {
                     e.to_string()
                 }
@@ -285,7 +285,7 @@ fn parse_record(record: &serde_json::Value, pricing: &ModelPricing) -> Option<Tr
                         .get("hookCount")
                         .and_then(|v| v.as_i64())
                         .unwrap_or(0);
-                    Some(format!("stop_hook_summary: {} hooks", count))
+                    Some(format!("stop_hook_summary: {count} hooks"))
                 }
                 _ => Some(subtype.to_string()),
             };

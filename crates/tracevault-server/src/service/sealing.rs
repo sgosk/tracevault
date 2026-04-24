@@ -268,6 +268,7 @@ async fn seal_session_snapshot(
 /// When `test_cases` is empty the `test_cases` key is omitted entirely, so
 /// commits that touched no `.py` file serialize identically to the pre-feature
 /// baseline.
+#[allow(clippy::too_many_arguments)]
 fn compute_commit_record_hash(
     commit_sha: &str,
     branch: Option<&str>,
@@ -291,10 +292,7 @@ fn compute_commit_record_hash(
     canonical.insert("attribution".into(), serde_json::json!(attribution));
 
     if !test_cases.is_empty() {
-        canonical.insert(
-            "test_cases".into(),
-            build_test_cases_canonical(test_cases),
-        );
+        canonical.insert("test_cases".into(), build_test_cases_canonical(test_cases));
     }
 
     let value = serde_json::Value::Object(canonical);
