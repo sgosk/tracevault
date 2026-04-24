@@ -2,9 +2,15 @@
 //!
 //! Runs in a background task spawned after `TestCaseService::detect_for_commit`
 //! finishes persistence. The classifier reads rows with
-//! `classification_status = 'pending'` for a commit, calls the configured LLM
-//! (OpenAI via `StoryLlm` trait, hardcoded prompt v1), and updates rows with
-//! one of `unit | integration | e2e | other | unknown`.
+//! `classification_status = 'pending'` for a commit, calls OpenAI's
+//! chat/completions API (hardcoded prompt v1), and updates rows with one of
+//! `unit | integration | e2e | other | unknown`.
+//!
+//! The dedicated `ClassifierClient` bypasses the shared `StoryLlm` trait
+//! because the classifier needs `max_completion_tokens` and
+//! `reasoning_effort: minimal`: gpt-5 family models ignore the legacy
+//! `max_tokens` and, without `reasoning_effort=minimal`, burn the entire
+//! budget on hidden chain-of-thought tokens, leaving `content` empty.
 //!
 //! Failures are best-effort: a row stuck on an LLM error is marked
 //! `status='failed'` with `class='unknown'`. The commit seal is not touched —
@@ -17,12 +23,70 @@ use std::sync::Arc;
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
-use crate::llm::StoryLlm;
 use crate::repo_manager::RepoManager;
 
 pub const PROMPT_VERSION: &str = "v1";
 const DEFAULT_CONCURRENCY: usize = 3;
-const MAX_TOKENS: u32 = 200;
+const MAX_COMPLETION_TOKENS: u32 = 400;
+
+/// HTTP client for the OpenAI chat/completions endpoint tuned for the
+/// classifier: uses `max_completion_tokens` (required by gpt-5 family) and
+/// `reasoning_effort: minimal` (prevents reasoning models from consuming the
+/// whole token budget on hidden CoT).
+pub struct ClassifierClient {
+    client: reqwest::Client,
+    api_key: String,
+    pub model: String,
+    base_url: String,
+}
+
+impl ClassifierClient {
+    pub fn new(api_key: String, model: String) -> Self {
+        Self {
+            client: reqwest::Client::new(),
+            api_key,
+            model,
+            base_url: "https://api.openai.com".to_string(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn with_base_url(api_key: String, model: String, base_url: String) -> Self {
+        Self {
+            client: reqwest::Client::new(),
+            api_key,
+            model,
+            base_url,
+        }
+    }
+
+    pub async fn generate(&self, prompt: &str) -> Result<String, String> {
+        let resp = self
+            .client
+            .post(format!("{}/v1/chat/completions", self.base_url))
+            .header("Authorization", format!("Bearer {}", self.api_key))
+            .header("content-type", "application/json")
+            .json(&serde_json::json!({
+                "model": self.model,
+                "max_completion_tokens": MAX_COMPLETION_TOKENS,
+                "reasoning_effort": "minimal",
+                "messages": [{"role": "user", "content": prompt}]
+            }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let status = resp.status();
+        let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        if !status.is_success() {
+            return Err(format!("openai {status}: {body}"));
+        }
+        body["choices"][0]["message"]["content"]
+            .as_str()
+            .map(|s| s.to_string())
+            .ok_or_else(|| format!("unexpected response: {body}"))
+    }
+}
 
 const PROMPT_TEMPLATE: &str = r#"You are classifying a Python test case. Choose exactly one class:
 
@@ -68,7 +132,7 @@ impl TestClassifier {
     pub async fn classify_commit(
         pool: PgPool,
         repo_manager: RepoManager,
-        llm: Arc<dyn StoryLlm>,
+        llm: Arc<ClassifierClient>,
         commit_id: Uuid,
         repo_id: Uuid,
         commit_sha: String,
@@ -100,14 +164,14 @@ impl TestClassifier {
             }
         };
 
-        let model = llm.model_name().to_string();
+        let model = llm.model.clone();
         let mut set: JoinSet<()> = JoinSet::new();
         let mut iter = pending.into_iter();
 
         let spawn_one = |case: PendingCase,
                          set: &mut JoinSet<()>,
                          pool: PgPool,
-                         llm: Arc<dyn StoryLlm>,
+                         llm: Arc<ClassifierClient>,
                          model: String,
                          source: String,
                          imports: String,
@@ -162,7 +226,7 @@ impl TestClassifier {
     pub async fn classify_backlog_for_org(
         pool: PgPool,
         repo_manager: RepoManager,
-        llm: Arc<dyn StoryLlm>,
+        llm: Arc<ClassifierClient>,
         org_id: Uuid,
     ) -> Result<usize, sqlx::Error> {
         let commits: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
@@ -320,7 +384,7 @@ async fn cache_put(
 
 async fn classify_and_persist(
     pool: &PgPool,
-    llm: &Arc<dyn StoryLlm>,
+    llm: &Arc<ClassifierClient>,
     model: &str,
     commit_id: Uuid,
     case: &PendingCase,
@@ -383,7 +447,7 @@ async fn classify_and_persist(
 }
 
 async fn run_llm(
-    llm: &Arc<dyn StoryLlm>,
+    llm: &Arc<ClassifierClient>,
     case: &PendingCase,
     source: &str,
     imports: &str,
@@ -406,7 +470,7 @@ async fn run_llm(
         .replace("{source}", source);
 
     let timeout = std::time::Duration::from_secs(15);
-    let raw = tokio::time::timeout(timeout, llm.generate(&prompt, MAX_TOKENS))
+    let raw = tokio::time::timeout(timeout, llm.generate(&prompt))
         .await
         .map_err(|_| "timeout".to_string())??;
 
