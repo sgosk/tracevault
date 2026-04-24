@@ -128,6 +128,59 @@
 			]
 		};
 	}
+
+	function aiShareTrendData(d: TestAnalyticsResponse) {
+		return {
+			labels: d.time_series.map((w) => w.week_start),
+			datasets: [
+				{
+					label: 'AI share',
+					data: d.time_series.map((w) => {
+						const total = w.added + w.modified + w.deleted;
+						const ai = w.ai_added + w.ai_modified + w.ai_deleted;
+						return total > 0 ? Math.round((ai / total) * 100) : 0;
+					}),
+					borderColor: AI_COLOR,
+					backgroundColor: AI_COLOR + '33',
+					fill: true,
+					tension: 0.3,
+					pointRadius: 2
+				}
+			]
+		};
+	}
+
+	function weeklyContribData(d: TestAnalyticsResponse) {
+		return {
+			labels: d.time_series.map((w) => w.week_start),
+			datasets: [
+				{
+					label: 'AI added',
+					data: d.time_series.map((w) => w.ai_added),
+					backgroundColor: AI_COLOR,
+					stack: 'stack0'
+				},
+				{
+					label: 'Human added',
+					data: d.time_series.map((w) => w.added - w.ai_added),
+					backgroundColor: HUMAN_COLOR,
+					stack: 'stack0'
+				},
+				{
+					label: 'Modified',
+					data: d.time_series.map((w) => w.modified),
+					backgroundColor: MODIFIED_COLOR,
+					stack: 'stack1'
+				},
+				{
+					label: 'Deleted',
+					data: d.time_series.map((w) => w.deleted),
+					backgroundColor: DELETED_COLOR,
+					stack: 'stack2'
+				}
+			]
+		};
+	}
 </script>
 
 <svelte:head>
@@ -207,6 +260,49 @@
 			{:else}
 				<p class="text-muted-foreground text-sm">No data</p>
 			{/if}
+		</div>
+
+		<!-- Time grid -->
+		<div class="grid gap-4 lg:grid-cols-2">
+			<div class="border-border rounded-lg border p-3">
+				<h4 class="mb-2 text-sm font-semibold">AI share trend<HelpTip text="Percentage of test case changes attributed to AI, per week." /></h4>
+				{#if data.time_series.length > 0}
+					<div style="height: 200px">
+						<Chart
+							type="line"
+							data={aiShareTrendData(data)}
+							options={{
+								responsive: true,
+								maintainAspectRatio: false,
+								scales: { y: { min: 0, max: 100, ticks: { callback: (v: any) => v + '%' } } },
+								plugins: { legend: { display: false } }
+							} as any}
+						/>
+					</div>
+				{:else}
+					<p class="text-muted-foreground text-sm">No data</p>
+				{/if}
+			</div>
+
+			<div class="border-border rounded-lg border p-3">
+				<h4 class="mb-2 text-sm font-semibold">Weekly contributions<HelpTip text="Added (AI/Human), modified, and deleted test cases per week." /></h4>
+				{#if data.time_series.length > 0}
+					<div style="height: 200px">
+						<Chart
+							type="bar"
+							data={weeklyContribData(data)}
+							options={{
+								responsive: true,
+								maintainAspectRatio: false,
+								scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } },
+								plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } } }
+							} as any}
+						/>
+					</div>
+				{:else}
+					<p class="text-muted-foreground text-sm">No data</p>
+				{/if}
+			</div>
 		</div>
 	{/if}
 </div>
