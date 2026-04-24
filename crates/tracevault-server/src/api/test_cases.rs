@@ -373,6 +373,52 @@ pub async fn get_analytics_test_cases(
     by_repo.sort_by(|a, b| entry_total(&b.ai, &b.human).cmp(&entry_total(&a.ai, &a.human)));
     by_repo.truncate(10);
 
+    // --- by_author ---
+    let by_author_rows = sqlx::query_as::<_, (String, String, bool, i64)>(
+        "SELECT COALESCE(c.author, 'unknown') AS author,
+                ctc.change_type,
+                ctc.ai_attributed,
+                COUNT(*)
+         FROM commit_test_cases ctc
+         JOIN commits c ON c.id = ctc.commit_id
+         JOIN repos r ON r.id = c.repo_id
+         WHERE r.org_id = $1
+           AND ($2::TEXT IS NULL OR r.name = $2)
+           AND ($3::TIMESTAMPTZ IS NULL OR c.committed_at >= $3)
+           AND ($4::TIMESTAMPTZ IS NULL OR c.committed_at <= $4)
+         GROUP BY author, ctc.change_type, ctc.ai_attributed",
+    )
+    .bind(auth.org_id)
+    .bind(&q.repo)
+    .bind(q.from)
+    .bind(q.to)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut by_author: Vec<TestCaseByAuthorEntry> = Vec::new();
+    for (author_name, change_type, ai, count) in by_author_rows {
+        let entry = match by_author.iter_mut().find(|e| e.author == author_name) {
+            Some(e) => e,
+            None => {
+                by_author.push(TestCaseByAuthorEntry {
+                    author: author_name.clone(),
+                    ai: TestCaseByType::default(),
+                    human: TestCaseByType::default(),
+                });
+                by_author.last_mut().unwrap()
+            }
+        };
+        let bucket = if ai { &mut entry.ai } else { &mut entry.human };
+        match change_type.as_str() {
+            "A" => bucket.added += count,
+            "M" => bucket.modified += count,
+            "D" => bucket.deleted += count,
+            _ => {}
+        }
+    }
+    by_author.sort_by(|a, b| entry_total(&b.ai, &b.human).cmp(&entry_total(&a.ai, &a.human)));
+    by_author.truncate(10);
+
     Ok(Json(TestCaseAnalyticsResponse {
         totals,
         ai_totals,
