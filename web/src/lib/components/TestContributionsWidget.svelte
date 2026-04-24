@@ -2,6 +2,7 @@
 	import { page } from '$app/stores';
 	import { useFetch } from '$lib/hooks/use-fetch.svelte';
 	import Chart from '$lib/components/chart.svelte';
+	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import BotIcon from '@lucide/svelte/icons/bot';
 	import FlaskConicalIcon from '@lucide/svelte/icons/flask-conical';
 	import UserIcon from '@lucide/svelte/icons/user';
@@ -104,11 +105,20 @@
 			<FlaskConicalIcon class="h-4 w-4" />
 			Test contributions
 		</h3>
-		{#if resp.data && total > 0}
-			<span class="text-muted-foreground text-xs">
-				{resp.data.time_series.length} week{resp.data.time_series.length === 1 ? '' : 's'}
-			</span>
-		{/if}
+		<div class="flex items-center gap-3">
+			{#if resp.data && total > 0}
+				<span class="text-muted-foreground text-xs">
+					{resp.data.time_series.length} week{resp.data.time_series.length === 1 ? '' : 's'}
+				</span>
+			{/if}
+			<a
+				href="/orgs/{slug}/analytics/tests{search ? '?' + search : ''}"
+				class="text-muted-foreground hover:text-foreground flex items-center gap-1 text-xs hover:underline"
+			>
+				View all
+				<ArrowRightIcon class="h-3 w-3" />
+			</a>
+		</div>
 	</div>
 
 	{#if resp.loading}
