@@ -507,6 +507,141 @@ pub async fn get_analytics_test_cases(
     }))
 }
 
+// ── Repo: GET /api/v1/orgs/{slug}/repos/{id}/test-cases ──────────────
+
+#[derive(Debug, Serialize)]
+pub struct RepoTestCase {
+    pub file_path: String,
+    pub suite: Option<String>,
+    pub name: String,
+    pub class: Option<String>,
+    pub added_by: Option<String>,
+    pub added_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_change_type: String,
+    pub last_committed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub ai_events: i64,
+    pub human_events: i64,
+    pub ai_percent: i32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RepoTestCasesResponse {
+    pub cases: Vec<RepoTestCase>,
+    pub classification_pending: i64,
+}
+
+pub async fn get_repo_test_cases(
+    State(state): State<AppState>,
+    auth: OrgAuth,
+    Path((_slug, repo_id)): Path<(String, Uuid)>,
+) -> Result<Json<RepoTestCasesResponse>, AppError> {
+    // Scope check: the repo must belong to the caller's org.
+    let exists: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM repos WHERE id = $1 AND org_id = $2")
+            .bind(repo_id)
+            .bind(auth.org_id)
+            .fetch_optional(&state.pool)
+            .await?;
+
+    if exists.is_none() {
+        return Err(AppError::NotFound("Repo not found".into()));
+    }
+
+    #[allow(clippy::type_complexity)]
+    let rows = sqlx::query_as::<
+        _,
+        (
+            String,
+            Option<String>,
+            String,
+            Option<String>,
+            Option<chrono::DateTime<chrono::Utc>>,
+            Option<chrono::DateTime<chrono::Utc>>,
+            Option<String>,
+            String,
+            i64,
+            i64,
+        ),
+    >(
+        r#"
+        SELECT
+            ctc.file_path,
+            ctc.suite_name,
+            ctc.case_name,
+            (ARRAY_AGG(c.author ORDER BY c.committed_at ASC NULLS LAST)
+                 FILTER (WHERE ctc.change_type = 'A'))[1]                    AS added_by,
+            MIN(c.committed_at) FILTER (WHERE ctc.change_type = 'A')         AS added_at,
+            MAX(c.committed_at)                                              AS last_committed_at,
+            (ARRAY_AGG(ctc.test_class ORDER BY c.committed_at DESC NULLS LAST)
+                 FILTER (WHERE ctc.test_class IS NOT NULL))[1]               AS test_class,
+            (ARRAY_AGG(ctc.change_type ORDER BY c.committed_at DESC NULLS LAST))[1]
+                                                                             AS last_change_type,
+            COUNT(*) FILTER (WHERE ctc.ai_attributed AND ctc.change_type IN ('A','M'))       AS ai_events,
+            COUNT(*) FILTER (WHERE NOT ctc.ai_attributed AND ctc.change_type IN ('A','M'))   AS human_events
+        FROM commit_test_cases ctc
+        JOIN commits c ON c.id = ctc.commit_id
+        WHERE c.repo_id = $1
+        GROUP BY ctc.file_path, ctc.suite_name, ctc.case_name
+        ORDER BY ctc.file_path ASC, ctc.suite_name ASC NULLS FIRST, ctc.case_name ASC
+        "#,
+    )
+    .bind(repo_id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut cases: Vec<RepoTestCase> = Vec::with_capacity(rows.len());
+    for (
+        file_path,
+        suite,
+        name,
+        added_by,
+        added_at,
+        last_committed_at,
+        test_class,
+        last_change_type,
+        ai_events,
+        human_events,
+    ) in rows
+    {
+        let total = ai_events + human_events;
+        let ai_percent = if total > 0 {
+            ((ai_events as f64 / total as f64) * 100.0).round() as i32
+        } else {
+            0
+        };
+        cases.push(RepoTestCase {
+            file_path,
+            suite,
+            name,
+            class: test_class,
+            added_by,
+            added_at,
+            last_change_type,
+            last_committed_at,
+            ai_events,
+            human_events,
+            ai_percent,
+        });
+    }
+
+    let classification_pending: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM commit_test_cases ctc
+         JOIN commits c ON c.id = ctc.commit_id
+         WHERE c.repo_id = $1
+           AND ctc.change_type IN ('A','M')
+           AND (ctc.classification_status IS NULL OR ctc.classification_status = 'pending')",
+    )
+    .bind(repo_id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    Ok(Json(RepoTestCasesResponse {
+        cases,
+        classification_pending,
+    }))
+}
+
 // ── Admin: POST /api/v1/orgs/{slug}/admin/classify-backlog ───────────
 
 #[derive(Debug, Serialize)]
