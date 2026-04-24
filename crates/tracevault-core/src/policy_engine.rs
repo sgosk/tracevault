@@ -164,18 +164,12 @@ fn eval_conditional_tool_call(
     if count >= min {
         (
             EvalResult::Pass,
-            format!(
-                "Tool '{}' called {} time(s) (required >= {})",
-                tool_name, count, min
-            ),
+            format!("Tool '{tool_name}' called {count} time(s) (required >= {min})"),
         )
     } else {
         (
             EvalResult::Fail,
-            format!(
-                "Tool '{}' called {} time(s) (required >= {})",
-                tool_name, count, min
-            ),
+            format!("Tool '{tool_name}' called {count} time(s) (required >= {min})"),
         )
     }
 }

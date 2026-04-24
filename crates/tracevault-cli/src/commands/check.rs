@@ -156,10 +156,7 @@ pub async fn check_policies(project_root: &Path) -> Result<(), Box<dyn std::erro
     let repo_name = git_repo_name(project_root);
     let repos = client.list_repos(&org_slug).await?;
     let repo = repos.iter().find(|r| r.name == repo_name).ok_or_else(|| {
-        format!(
-            "Repo '{}' not found on server. Run 'tracevault sync' first.",
-            repo_name
-        )
+        format!("Repo '{repo_name}' not found on server. Run 'tracevault sync' first.")
     })?;
 
     // Collect session data from unpushed sessions

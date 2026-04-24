@@ -87,10 +87,7 @@ pub fn require_permission(
     perm: Permission,
 ) -> Result<(), AppError> {
     if !extensions.permissions.has_permission(role, perm) {
-        return Err(AppError::Forbidden(format!(
-            "Missing permission: {:?}",
-            perm
-        )));
+        return Err(AppError::Forbidden(format!("Missing permission: {perm:?}")));
     }
     Ok(())
 }

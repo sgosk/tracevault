@@ -154,10 +154,7 @@ fn resolve_tree_oids(repo: &Repository, commit_sha: &str) -> Result<(Oid, Option
         .find_commit(oid)
         .map_err(|e| format!("find commit: {e}"))?;
     let after = commit.tree_id();
-    let before = commit
-        .parents()
-        .next()
-        .map(|parent| parent.tree_id());
+    let before = commit.parents().next().map(|parent| parent.tree_id());
     Ok((after, before))
 }
 

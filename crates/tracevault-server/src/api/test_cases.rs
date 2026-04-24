@@ -145,6 +145,10 @@ fn change_rank(c: &str) -> u8 {
     }
 }
 
+fn entry_total(ai: &TestCaseByType, human: &TestCaseByType) -> i64 {
+    ai.added + ai.modified + ai.deleted + human.added + human.modified + human.deleted
+}
+
 // ── Analytics: GET /api/v1/orgs/{slug}/analytics/test-cases ──────────
 
 #[derive(Debug, Deserialize)]
@@ -172,11 +176,43 @@ pub struct TestCaseWeekBucket {
     pub ai_deleted: i64,
 }
 
+#[derive(Debug, Serialize, Default, Clone)]
+pub struct TestCaseByType {
+    pub added: i64,
+    pub modified: i64,
+    pub deleted: i64,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct TestCaseByRepoEntry {
+    pub repo: String,
+    pub ai: TestCaseByType,
+    pub human: TestCaseByType,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct TestCaseByAuthorEntry {
+    pub author: String,
+    pub ai: TestCaseByType,
+    pub human: TestCaseByType,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct TestCaseTopFileEntry {
+    pub file_path: String,
+    pub ai: i64,
+    pub human: i64,
+    pub total: i64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct TestCaseAnalyticsResponse {
     pub totals: TestCaseTotals,
     pub ai_totals: TestCaseTotals,
     pub time_series: Vec<TestCaseWeekBucket>,
+    pub by_repo: Vec<TestCaseByRepoEntry>,
+    pub by_author: Vec<TestCaseByAuthorEntry>,
+    pub top_files: Vec<TestCaseTopFileEntry>,
 }
 
 pub async fn get_analytics_test_cases(
@@ -294,9 +330,144 @@ pub async fn get_analytics_test_cases(
         }
     }
 
+    // --- by_repo ---
+    let by_repo_rows = sqlx::query_as::<_, (String, String, bool, i64)>(
+        "SELECT r.name, ctc.change_type, ctc.ai_attributed, COUNT(*)
+         FROM commit_test_cases ctc
+         JOIN commits c ON c.id = ctc.commit_id
+         JOIN repos r ON r.id = c.repo_id
+         WHERE r.org_id = $1
+           AND ($2::TEXT IS NULL OR r.name = $2)
+           AND ($3::TIMESTAMPTZ IS NULL OR c.committed_at >= $3)
+           AND ($4::TIMESTAMPTZ IS NULL OR c.committed_at <= $4)
+         GROUP BY r.name, ctc.change_type, ctc.ai_attributed",
+    )
+    .bind(auth.org_id)
+    .bind(&q.repo)
+    .bind(q.from)
+    .bind(q.to)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut by_repo: Vec<TestCaseByRepoEntry> = Vec::new();
+    for (repo_name, change_type, ai, count) in by_repo_rows {
+        let entry = match by_repo.iter_mut().find(|e| e.repo == repo_name) {
+            Some(e) => e,
+            None => {
+                by_repo.push(TestCaseByRepoEntry {
+                    repo: repo_name.clone(),
+                    ai: TestCaseByType::default(),
+                    human: TestCaseByType::default(),
+                });
+                by_repo.last_mut().unwrap()
+            }
+        };
+        let bucket = if ai { &mut entry.ai } else { &mut entry.human };
+        match change_type.as_str() {
+            "A" => bucket.added += count,
+            "M" => bucket.modified += count,
+            "D" => bucket.deleted += count,
+            _ => {}
+        }
+    }
+    by_repo.sort_by(|a, b| entry_total(&b.ai, &b.human).cmp(&entry_total(&a.ai, &a.human)));
+    by_repo.truncate(10);
+
+    // --- by_author ---
+    let by_author_rows = sqlx::query_as::<_, (String, String, bool, i64)>(
+        "SELECT COALESCE(c.author, 'unknown') AS author,
+                ctc.change_type,
+                ctc.ai_attributed,
+                COUNT(*)
+         FROM commit_test_cases ctc
+         JOIN commits c ON c.id = ctc.commit_id
+         JOIN repos r ON r.id = c.repo_id
+         WHERE r.org_id = $1
+           AND ($2::TEXT IS NULL OR r.name = $2)
+           AND ($3::TIMESTAMPTZ IS NULL OR c.committed_at >= $3)
+           AND ($4::TIMESTAMPTZ IS NULL OR c.committed_at <= $4)
+         GROUP BY author, ctc.change_type, ctc.ai_attributed",
+    )
+    .bind(auth.org_id)
+    .bind(&q.repo)
+    .bind(q.from)
+    .bind(q.to)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut by_author: Vec<TestCaseByAuthorEntry> = Vec::new();
+    for (author_name, change_type, ai, count) in by_author_rows {
+        let entry = match by_author.iter_mut().find(|e| e.author == author_name) {
+            Some(e) => e,
+            None => {
+                by_author.push(TestCaseByAuthorEntry {
+                    author: author_name.clone(),
+                    ai: TestCaseByType::default(),
+                    human: TestCaseByType::default(),
+                });
+                by_author.last_mut().unwrap()
+            }
+        };
+        let bucket = if ai { &mut entry.ai } else { &mut entry.human };
+        match change_type.as_str() {
+            "A" => bucket.added += count,
+            "M" => bucket.modified += count,
+            "D" => bucket.deleted += count,
+            _ => {}
+        }
+    }
+    by_author.sort_by(|a, b| entry_total(&b.ai, &b.human).cmp(&entry_total(&a.ai, &a.human)));
+    by_author.truncate(10);
+
+    // --- top_files ---
+    let top_files_rows = sqlx::query_as::<_, (String, bool, i64)>(
+        "SELECT ctc.file_path, ctc.ai_attributed, COUNT(*)
+         FROM commit_test_cases ctc
+         JOIN commits c ON c.id = ctc.commit_id
+         JOIN repos r ON r.id = c.repo_id
+         WHERE r.org_id = $1
+           AND ($2::TEXT IS NULL OR r.name = $2)
+           AND ($3::TIMESTAMPTZ IS NULL OR c.committed_at >= $3)
+           AND ($4::TIMESTAMPTZ IS NULL OR c.committed_at <= $4)
+         GROUP BY ctc.file_path, ctc.ai_attributed",
+    )
+    .bind(auth.org_id)
+    .bind(&q.repo)
+    .bind(q.from)
+    .bind(q.to)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut top_files: Vec<TestCaseTopFileEntry> = Vec::new();
+    for (file_path, ai, count) in top_files_rows {
+        let entry = match top_files.iter_mut().find(|e| e.file_path == file_path) {
+            Some(e) => e,
+            None => {
+                top_files.push(TestCaseTopFileEntry {
+                    file_path: file_path.clone(),
+                    ai: 0,
+                    human: 0,
+                    total: 0,
+                });
+                top_files.last_mut().unwrap()
+            }
+        };
+        if ai {
+            entry.ai += count;
+        } else {
+            entry.human += count;
+        }
+        entry.total += count;
+    }
+    top_files.sort_by(|a, b| b.total.cmp(&a.total));
+    top_files.truncate(10);
+
     Ok(Json(TestCaseAnalyticsResponse {
         totals,
         ai_totals,
         time_series: series,
+        by_repo,
+        by_author,
+        top_files,
     }))
 }
