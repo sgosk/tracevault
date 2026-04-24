@@ -236,24 +236,65 @@ fn parse_diff_hunks(diff_data: &serde_json::Value) -> Vec<DiffHunk> {
 }
 
 /// Compute confidence score for a file change match against a diff hunk.
+///
+/// The earlier implementation returned 0.8 on a *single* substring match, which
+/// false-positively attributed hunks that merely shared a blank line or
+/// boilerplate (e.g. `    pass`) with an unrelated file_change. Worse: a
+/// diff-line of `""` trivially satisfied `diff_text.contains("")`, so any hunk
+/// with a blank `+` line matched any diff_text unconditionally.
+///
+/// The new rules:
+/// * Only substantive (trimmed, len ≥ 5) lines count as evidence — short lines
+///   are too coincidental.
+/// * Confidence scales with the ratio of substantive hunk lines found in the
+///   file_change's diff_text; partial matches stay below the AI threshold.
+/// * For `create`/`write` events (our `Write` tool echoes the whole file back
+///   as its diff_text) we additionally require that the hunk actually covers a
+///   non-trivial fraction of the diff_text, otherwise a full-file rewrite
+///   would falsely claim every pre-existing line in the file.
 fn compute_confidence(hunk: &DiffHunk, fc: &FileChangeMatch) -> f32 {
-    // Check exact content match: all added lines found in diff_text
     if !hunk.added_lines.is_empty() {
         if let Some(ref diff_text) = fc.diff_text {
-            let all_match = hunk
+            let substantive: Vec<&str> = hunk
                 .added_lines
                 .iter()
-                .all(|line| diff_text.contains(line.as_str()));
-            if all_match {
-                return 1.0;
-            }
+                .map(|l| l.trim())
+                .filter(|s| s.len() >= SUBSTANTIVE_LINE_MIN_LEN)
+                .collect();
 
-            let any_match = hunk
-                .added_lines
-                .iter()
-                .any(|line| diff_text.contains(line.as_str()));
-            if any_match {
-                return 0.8;
+            if !substantive.is_empty() {
+                let matched = substantive
+                    .iter()
+                    .filter(|s| diff_text.contains(**s))
+                    .count();
+                let match_ratio = matched as f32 / substantive.len() as f32;
+
+                // Guard for whole-file `Write` events: if the file_change's
+                // diff_text is substantially larger than the hunk's added
+                // content, it is likely echoing pre-existing content rather
+                // than representing AI authorship of these specific lines.
+                let coverage_ok = if is_whole_file_write(fc) {
+                    let hunk_bytes: usize = substantive.iter().map(|s| s.len()).sum();
+                    let diff_bytes = diff_text.len();
+                    diff_bytes == 0
+                        || (hunk_bytes as f32 / diff_bytes as f32) >= WHOLE_FILE_WRITE_COVERAGE_MIN
+                } else {
+                    true
+                };
+
+                if coverage_ok {
+                    if match_ratio >= 0.9 {
+                        return 1.0;
+                    }
+                    if match_ratio >= 0.5 {
+                        return 0.8;
+                    }
+                }
+                if match_ratio > 0.0 {
+                    // Weak partial evidence — stay below the AI threshold so
+                    // `ai_attributed_for_range` (> 0.5) will not fire.
+                    return 0.4;
+                }
             }
         }
     }
@@ -283,6 +324,16 @@ fn compute_confidence(hunk: &DiffHunk, fc: &FileChangeMatch) -> f32 {
     }
 
     0.3
+}
+
+const SUBSTANTIVE_LINE_MIN_LEN: usize = 5;
+const WHOLE_FILE_WRITE_COVERAGE_MIN: f32 = 0.3;
+
+fn is_whole_file_write(fc: &FileChangeMatch) -> bool {
+    // `extract_file_change` in tracevault-core emits `change_type = "create"`
+    // for the `Write` tool and `"edit"` for `Edit`; `Write` always inlines the
+    // entire file content as the diff_text.
+    fc.change_type == "create" || fc.change_type == "write"
 }
 
 /// Count total added and deleted lines per file from diff_data JSON.
@@ -468,5 +519,120 @@ mod tests {
             diff_text: None,
         };
         assert!((compute_confidence(&hunk, &fc) - 0.3).abs() < 0.01);
+    }
+
+    fn fc_with(change_type: &str, diff_text: &str) -> FileChangeMatch {
+        FileChangeMatch {
+            session_id: uuid::Uuid::new_v4(),
+            event_id: uuid::Uuid::new_v4(),
+            change_type: change_type.into(),
+            line_start: None,
+            line_end: None,
+            diff_text: Some(diff_text.into()),
+        }
+    }
+
+    fn hunk_with(added: &[&str]) -> DiffHunk {
+        DiffHunk {
+            file_path: "tests/test_example.py".into(),
+            line_start: 10,
+            line_end: 10 + added.len() as i32 - 1,
+            added_lines: added.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    /// Regression for the bug where a blank `+` line in a hunk trivially
+    /// satisfied `diff_text.contains("")` and pushed confidence to 0.8, so any
+    /// hunk with a separator blank line was "matched" against any file_change.
+    #[test]
+    fn compute_confidence_blank_hunk_line_does_not_falsely_match() {
+        let hunk = hunk_with(&["", "def test_foo():", "    pass"]);
+        let fc = fc_with("edit", "--- unrelated old\n+++ unrelated new content");
+        let c = compute_confidence(&hunk, &fc);
+        assert!(
+            c <= 0.5,
+            "blank-line-only overlap must not pass the AI threshold, got {c}"
+        );
+    }
+
+    /// The reported bug: human-typed test + AI-typed test end up in separate
+    /// hunks of the same commit; the AI `Edit`'s diff_text must not match the
+    /// human hunk just because both hunks share short boilerplate like `pass`.
+    #[test]
+    fn compute_confidence_human_hunk_not_matched_by_unrelated_ai_edit() {
+        let human_hunk = hunk_with(&[
+            "def test_human_case():",
+            "    value = compute_manual_result()",
+            "    assert value == EXPECTED_MANUAL",
+        ]);
+        let ai_edit = fc_with(
+            "edit",
+            "--- \n+++ def test_ai_case():\n    value = compute_ai_result()\n    assert value == EXPECTED_AI\n",
+        );
+        let c = compute_confidence(&human_hunk, &ai_edit);
+        assert!(
+            c <= 0.5,
+            "unrelated AI edit must not cross-attribute a human hunk, got {c}"
+        );
+    }
+
+    /// When the AI precisely authored the hunk via `Edit`, confidence should
+    /// remain strong.
+    #[test]
+    fn compute_confidence_targeted_edit_full_match() {
+        let hunk = hunk_with(&[
+            "def test_ai_case():",
+            "    value = compute_ai_result()",
+            "    assert value == EXPECTED_AI",
+        ]);
+        let ai_edit = fc_with(
+            "edit",
+            "--- \n+++ def test_ai_case():\n    value = compute_ai_result()\n    assert value == EXPECTED_AI\n",
+        );
+        let c = compute_confidence(&hunk, &ai_edit);
+        assert!(
+            c > 0.5,
+            "targeted AI edit should attribute the hunk, got {c}"
+        );
+    }
+
+    /// `Write` echoes the whole file back as diff_text. When the hunk only
+    /// covers a small fraction of that diff_text, the event most likely just
+    /// preserved pre-existing (possibly human-authored) content, so the AI
+    /// threshold must not fire on the hunk's lines.
+    #[test]
+    fn compute_confidence_write_tool_preserving_existing_content() {
+        let hunk = hunk_with(&["def test_human_case():", "    assert manual_path_is_ok()"]);
+        // Simulate `Write` echoing a whole file: the hunk's lines appear, but
+        // diff_text is ~20x longer than the hunk.
+        let mut diff = String::new();
+        for i in 0..40 {
+            diff.push_str(&format!("+pre_existing_line_{i}_with_enough_text\n"));
+        }
+        diff.push_str("+def test_human_case():\n");
+        diff.push_str("+    assert manual_path_is_ok()\n");
+        let fc = fc_with("create", &diff);
+        let c = compute_confidence(&hunk, &fc);
+        assert!(
+            c <= 0.5,
+            "Write echoing pre-existing content must not cross AI threshold, got {c}"
+        );
+    }
+
+    /// `Write` creating a fresh file (diff_text ≈ hunk) should still attribute.
+    #[test]
+    fn compute_confidence_write_tool_new_file_attributes() {
+        let hunk = hunk_with(&[
+            "def test_ai_new_case():",
+            "    value = compute_ai_result()",
+            "    assert value == EXPECTED_AI",
+        ]);
+        let diff = "+def test_ai_new_case():\n+    value = compute_ai_result()\n+    assert value == EXPECTED_AI\n";
+        let fc = fc_with("create", diff);
+        let c = compute_confidence(&hunk, &fc);
+        assert!(
+            c > 0.5,
+            "Write that exactly authored the hunk should attribute, got {c}"
+        );
     }
 }

@@ -136,8 +136,15 @@ impl TestCaseRepo {
             .collect())
     }
 
-    /// True iff there exists an attribution row overlapping the given file/line
-    /// range with confidence above the AI threshold. Implements §6 of the spec.
+    /// True iff there exists an attribution row whose recorded line range
+    /// overlaps the given test's range with confidence above the AI threshold.
+    ///
+    /// File-level attributions (NULL line range) are **not** considered here
+    /// even though the commit-level summary in `AttributionService::compute_summary`
+    /// treats them as covering the whole file: per-test attribution must be
+    /// pinned to a concrete line range, otherwise a single file-level AI event
+    /// would blanket-attribute every test in the file to AI. Implements §6 of
+    /// the spec.
     pub async fn ai_attributed_for_range(
         pool: &PgPool,
         commit_id: Uuid,
@@ -152,10 +159,10 @@ impl TestCaseRepo {
                  WHERE ca.commit_id = $1
                    AND ca.file_path = $2
                    AND ca.confidence > 0.5
-                   AND (
-                         (ca.line_start IS NULL AND ca.line_end IS NULL)
-                      OR (ca.line_end >= $3 AND ca.line_start <= $4)
-                   )
+                   AND ca.line_start IS NOT NULL
+                   AND ca.line_end IS NOT NULL
+                   AND ca.line_end >= $3
+                   AND ca.line_start <= $4
              )",
         )
         .bind(commit_id)
