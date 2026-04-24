@@ -172,11 +172,43 @@ pub struct TestCaseWeekBucket {
     pub ai_deleted: i64,
 }
 
+#[derive(Debug, Serialize, Default, Clone)]
+pub struct TestCaseByType {
+    pub added: i64,
+    pub modified: i64,
+    pub deleted: i64,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct TestCaseByRepoEntry {
+    pub repo: String,
+    pub ai: TestCaseByType,
+    pub human: TestCaseByType,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct TestCaseByAuthorEntry {
+    pub author: String,
+    pub ai: TestCaseByType,
+    pub human: TestCaseByType,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct TestCaseTopFileEntry {
+    pub file_path: String,
+    pub ai: i64,
+    pub human: i64,
+    pub total: i64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct TestCaseAnalyticsResponse {
     pub totals: TestCaseTotals,
     pub ai_totals: TestCaseTotals,
     pub time_series: Vec<TestCaseWeekBucket>,
+    pub by_repo: Vec<TestCaseByRepoEntry>,
+    pub by_author: Vec<TestCaseByAuthorEntry>,
+    pub top_files: Vec<TestCaseTopFileEntry>,
 }
 
 pub async fn get_analytics_test_cases(
